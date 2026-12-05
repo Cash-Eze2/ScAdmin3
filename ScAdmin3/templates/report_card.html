@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Report card — {{ student.user.get_full_name }}{% endblock %}
+{% block body %}
+<div class="print-page">
+  <div class="print-actions no-print">
+    <a href="javascript:history.back()" class="btn-secondary-sc">← Back</a>
+    <form method="get" style="display:inline">
+      <select name="term" class="form-select" onchange="this.form.submit()" style="width:auto;display:inline-block">
+        {% for value, label in terms %}<option value="{{ value }}" {% if value == term %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </form>
+    <button onclick="window.print()" class="btn-primary-sc">🖨 Print</button>
+  </div>
+  <div class="print-sheet">
+    <div class="print-head">
+      <img src="{% static 'images/Print_Transparent.webp' %}" alt="" height="56">
+      <div><h2>Report Card</h2><p>{{ term_label }}{% if session %} · {{ session.name }}{% endif %}</p></div>
+    </div>
+    <table class="print-table">
+      <tr><th>Student</th><td>{{ student.user.get_full_name|default:student.user.username }}</td></tr>
+      <tr><th>Admission no.</th><td>{{ student.admission_number }}</td></tr>
+      <tr><th>Class</th><td>{{ enrollment.class_name|default:"—" }}</td></tr>
+      <tr><th>Attendance</th><td>{% if attendance is not None %}{{ attendance }}%{% else %}—{% endif %}</td></tr>
+    </table>
+    <table class="data-table" style="margin-top:1.5rem">
+      <thead><tr><th>Subject</th><th>Score</th><th>Grade</th><th>Class average</th><th>Remarks</th></tr></thead>
+      <tbody>
+        {% for g, class_avg in rows %}
+        <tr><td>{{ g.subject.name }}</td><td>{{ g.score }}</td><td><strong>{{ g.grade_letter }}</strong></td><td>{{ class_avg }}</td><td>{{ g.remarks|default:"" }}</td></tr>
+        {% empty %}
+        <tr><td colspan="5" class="empty-row">No grades for {{ term_label }} yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if average is not None %}<p class="print-total">Overall average: <strong>{{ average }}</strong></p>{% endif %}
+    <p class="print-foot">Class teacher: ______________________ &nbsp;&nbsp; Head teacher: ______________________</p>
+  </div>
+</div>
+{% endblock %}

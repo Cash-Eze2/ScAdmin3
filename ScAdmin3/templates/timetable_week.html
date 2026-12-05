@@ -1,0 +1,35 @@
+{% extends "page_base.html" %}
+{% block title %}{{ heading }} — ScAdmin{% endblock %}
+{% block page_title %}{{ heading }}{% endblock %}
+{% block top_actions %}{% if request.user.role == 'admin' %}<a href="{% url 'record_create' 'timetable' %}" class="btn-primary-sc">➕ Add lesson</a>{% endif %}{% endblock %}
+
+{% block content %}
+{% if classes %}
+<form method="get" class="toolbar panel">
+  <label>Class</label>
+  <select name="class" class="form-select" onchange="this.form.submit()">
+    <option value="">All classes</option>
+    {% for c in classes %}<option value="{{ c.pk }}" {% if c.pk|stringformat:"s" == selected_class %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+  </select>
+</form>
+{% endif %}
+
+<div class="week-grid">
+  {% for key, label, lessons in days %}
+  <div class="panel day-col">
+    <div class="panel-header"><span class="panel-title">{{ label }}</span></div>
+    {% for l in lessons %}
+    <div class="timetable-item">
+      <div class="slot-time">{{ l.start_time|time:"H:i" }} – {{ l.end_time|time:"H:i" }}</div>
+      <div>
+        <div class="slot-subject">{{ l.subject.name }}</div>
+        <div class="slot-class">{% if request.user.role == 'student' %}{{ l.subject.teacher.user.get_full_name|default:"" }}{% else %}{{ l.class_name.name }}{% endif %}</div>
+      </div>
+    </div>
+    {% empty %}
+    <div class="empty-state">No lessons</div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

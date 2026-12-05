@@ -1,0 +1,22 @@
+{% extends "page_base.html" %}
+{% block title %}My Grades — ScAdmin{% endblock %}
+{% block page_title %}My Grades{% endblock %}
+{% block top_actions %}<a href="{% url 'report_card' %}" class="btn-secondary-sc">📋 Report card</a>{% endblock %}
+
+{% block content %}
+{% for label, grades, avg in by_term %}
+<div class="panel">
+  <div class="panel-header"><span class="panel-title">{{ label }}</span><span class="badge badge-green">Average {{ avg }}</span></div>
+  <table class="data-table">
+    <thead><tr><th>Subject</th><th>Score</th><th>Grade</th><th>Remarks</th></tr></thead>
+    <tbody>
+      {% for g in grades %}
+      <tr><td>{{ g.subject.name }}</td><td>{{ g.score }}</td><td><strong>{{ g.grade_letter }}</strong></td><td>{{ g.remarks|default:"—" }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% empty %}
+<div class="panel"><div class="empty-state">No grades recorded yet.</div></div>
+{% endfor %}
+{% endblock %}

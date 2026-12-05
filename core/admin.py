@@ -3,7 +3,7 @@ from django.contrib.auth.admin import UserAdmin
 from .models import (
     User, Teacher, Student, Class, Subject,
     Enrollment, Attendance, Grade,
-    FeeStructure, FeePayment, Timetable
+    FeeStructure, FeePayment, Timetable, AcademicSession
 )
 
 
@@ -111,3 +111,10 @@ class TimetableAdmin(admin.ModelAdmin):
     list_display  = ('class_name', 'subject', 'day', 'start_time', 'end_time')
     search_fields = ('class_name__name', 'subject__name')
     list_filter   = ('day', 'class_name')
+
+
+# ── Academic Session ──────────────────────────────────────
+@admin.register(AcademicSession)
+class AcademicSessionAdmin(admin.ModelAdmin):
+    list_display = ('name', 'current_term', 'is_current')
+

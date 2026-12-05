@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="dashboard-layout">
+
+  {% if request.user.role == 'admin' %}{% include "sidebar_admin.html" %}
+  {% elif request.user.role == 'teacher' %}{% include "sidebar_teacher.html" %}
+  {% else %}{% include "sidebar_student.html" %}{% endif %}
+
+  <main class="main-content">
+    <header class="top-bar">
+      <div>
+        <h1 class="page-title">{% block page_title %}{% endblock %}</h1>
+        <p class="page-subtitle">{% block page_subtitle %}{% endblock %}</p>
+      </div>
+      <div class="top-bar-right">
+        {% block top_actions %}{% endblock %}
+        <div class="date-chip">📅 {% now "l, N j, Y" %}</div>
+        <div class="avatar {{ request.user.role }}">{{ request.user.username|first|upper }}</div>
+      </div>
+    </header>
+
+    {% for message in messages %}
+      <div class="alert-banner {{ message.tags }}">{{ message }}</div>
+    {% endfor %}
+
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% endblock %}

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Receipt {{ payment.receipt_number }}{% endblock %}
+{% block body %}
+<div class="print-page">
+  <div class="print-actions no-print">
+    <a href="javascript:history.back()" class="btn-secondary-sc">← Back</a>
+    <button onclick="window.print()" class="btn-primary-sc">🖨 Print</button>
+  </div>
+  <div class="print-sheet">
+    <div class="print-head">
+      <img src="{% static 'images/Print_Transparent.webp' %}" alt="" height="56">
+      <div><h2>{{ school_name }}</h2><p>Official fee receipt</p></div>
+    </div>
+    <table class="print-table">
+      <tr><th>Receipt no.</th><td>{{ payment.receipt_number }}</td></tr>
+      <tr><th>Date</th><td>{{ payment.date|date:"F j, Y" }}</td></tr>
+      <tr><th>Student</th><td>{{ payment.student.user.get_full_name|default:payment.student.user.username }}</td></tr>
+      <tr><th>Admission no.</th><td>{{ payment.student.admission_number }}</td></tr>
+      <tr><th>Class</th><td>{{ payment.fee_structure.class_name }}</td></tr>
+      <tr><th>For</th><td>{{ payment.fee_structure.get_term_display }} fees{% if payment.fee_structure.description %} — {{ payment.fee_structure.description }}{% endif %}</td></tr>
+      <tr class="total"><th>Amount paid</th><td>₦{{ payment.amount_paid }}</td></tr>
+    </table>
+    <p class="print-foot">Signature: ______________________</p>
+  </div>
+</div>
+{% endblock %}

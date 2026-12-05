@@ -1,0 +1,15 @@
+{% extends "page_base.html" %}
+{% block title %}Delete {{ cfg.singular }} — ScAdmin{% endblock %}
+{% block page_title %}Delete {{ cfg.singular }}{% endblock %}
+
+{% block content %}
+<div class="panel form-panel">
+  <p>Are you sure you want to delete <strong>{{ object }}</strong>?</p>
+  {% if cfg.delete_user %}<p class="help">Their login account will be removed too, along with their attendance, grades and payments.</p>{% endif %}
+  <form method="post" class="form-actions">
+    {% csrf_token %}
+    <button type="submit" class="btn-danger-sc">Yes, delete</button>
+    <a href="{% url 'record_list' kind %}" class="btn-secondary-sc">Cancel</a>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,41 @@
+{% extends "page_base.html" %}
+{% block title %}Attendance — {{ subject.name }}{% endblock %}
+{% block page_title %}Attendance: {{ subject.name }}{% endblock %}
+{% block page_subtitle %}{{ subject.class_name }}{% if already_marked %} · already marked for this date, editing{% endif %}{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <form method="get" class="toolbar">
+    <label>Date</label>
+    <input type="date" name="date" value="{{ date }}" class="form-control" onchange="this.form.submit()">
+  </form>
+
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="date" value="{{ date }}">
+    <table class="data-table">
+      <thead><tr><th>Student</th><th>Admission No.</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for student, status in rows %}
+        <tr>
+          <td>{{ student.user.get_full_name|default:student.user.username }}</td>
+          <td>{{ student.admission_number }}</td>
+          <td class="status-options">
+            {% for value, label in statuses %}
+            <label class="status-pill {{ value }}">
+              <input type="radio" name="status_{{ student.pk }}" value="{{ value }}" {% if value == status %}checked{% endif %}> {{ label }}
+            </label>
+            {% endfor %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="3" class="empty-row">No students are enrolled in {{ subject.class_name }} for the current session.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if rows %}
+    <div class="form-actions"><button type="submit" class="btn-primary-sc">Save attendance</button></div>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "page_base.html" %}
+{% block title %}Reports — ScAdmin{% endblock %}
+{% block page_title %}Reports{% endblock %}
+{% block page_subtitle %}Fees and attendance for every student{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <div class="toolbar">
+    <a href="{% url 'reports' %}" class="{% if not filter %}btn-primary-sc{% else %}btn-secondary-sc{% endif %}">All students</a>
+    <a href="?filter=owing" class="{% if filter == 'owing' %}btn-primary-sc{% else %}btn-secondary-sc{% endif %}">Owing fees</a>
+  </div>
+  <table class="data-table">
+    <thead><tr><th>Student</th><th>Class</th><th>Attendance</th><th>Fees</th><th>Paid</th><th>Balance</th><th></th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td>{{ r.student.user.get_full_name|default:r.student.user.username }}</td>
+        <td>{{ r.class }}</td>
+        <td>{% if r.attendance is None %}—{% else %}{{ r.attendance }}%{% endif %}</td>
+        <td>₦{{ r.total }}</td>
+        <td>₦{{ r.paid }}</td>
+        <td>{% if r.balance > 0 %}<span class="badge badge-red">₦{{ r.balance }}</span>{% else %}<span class="badge badge-green">Paid</span>{% endif %}</td>
+        <td><a href="{% url 'student_report_card' r.student.pk %}" class="table-action admin">Report card</a></td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="7" class="empty-row">{% if filter == 'owing' %}Nobody owes fees. 🎉{% else %}No students yet.{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

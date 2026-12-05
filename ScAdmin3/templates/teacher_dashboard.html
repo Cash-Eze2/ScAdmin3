@@ -6,34 +6,7 @@
 <div class="dashboard-layout">
 
   <!-- SIDEBAR -->
-  <aside class="sidebar teacher">
-    <div class="sidebar-brand">
-      <div class="brand-icon">🏫</div>
-      <div class="brand-text">ScAdmin</div>
-      <div class="brand-sub">Teacher Portal</div>
-    </div>
-
-    <div class="sidebar-section-label">MY CLASSES</div>
-    <nav class="sidebar-nav">
-      <a href="{% url 'teacher_dashboard' %}" class="nav-link active">⊞ Dashboard</a>
-      <a href="#" class="nav-link">👨‍🎓 My Students</a>
-      <a href="#" class="nav-link">📚 My Subjects</a>
-      <a href="#" class="nav-link">🗓️ Timetable</a>
-    </nav>
-
-    <div class="sidebar-section-label">RECORDS</div>
-    <nav class="sidebar-nav">
-      <a href="#" class="nav-link">✅ Mark Attendance</a>
-      <a href="#" class="nav-link">📊 Enter Grades</a>
-      <a href="#" class="nav-link">📋 Reports</a>
-    </nav>
-
-    <div class="sidebar-section-label">ACCOUNT</div>
-    <nav class="sidebar-nav">
-      <a href="#" class="nav-link">👤 My Profile</a>
-      <a href="{% url 'logout' %}" class="nav-link logout-link">🚪 Logout</a>
-    </nav>
-  </aside>
+  {% include "sidebar_teacher.html" %}
 
   <!-- MAIN CONTENT -->
   <main class="main-content">
@@ -53,7 +26,7 @@
     <!-- MESSAGES -->
     {% if messages %}
       {% for message in messages %}
-        <div class="alert-banner">{{ message }}</div>
+        <div class="alert-banner {{ message.tags }}">{{ message }}</div>
       {% endfor %}
     {% endif %}
 
@@ -87,7 +60,7 @@
       <div class="panel">
         <div class="panel-header">
           <span class="panel-title">🗓️ Today's Schedule</span>
-          <a href="#" class="panel-link">Full timetable →</a>
+          <a href="{% url 'timetable_week' %}" class="panel-link teacher">Full timetable →</a>
         </div>
         {% for slot in todays_timetable %}
         <div class="timetable-item">
@@ -107,10 +80,10 @@
           <span class="panel-title">⚡ Quick Actions</span>
         </div>
         <div class="quick-actions">
-          <a href="#" class="action-btn">✅ Mark Attendance</a>
-          <a href="#" class="action-btn">📊 Enter Grades</a>
-          <a href="#" class="action-btn">👨‍🎓 View Students</a>
-          <a href="#" class="action-btn">📋 Class Report</a>
+          <a href="{% url 'subjects_overview' %}" class="action-btn teacher">✅ Mark Attendance</a>
+          <a href="{% url 'subjects_overview' %}" class="action-btn teacher">📊 Enter Grades</a>
+          <a href="{% url 'my_students' %}" class="action-btn teacher">👨‍🎓 View Students</a>
+          <a href="{% url 'my_students' %}" class="action-btn teacher">📋 Class Report</a>
         </div>
         <div class="class-info-box">
           <div class="class-info-title">📌 My Assigned Class</div>
@@ -129,7 +102,7 @@
     <div class="panel">
       <div class="panel-header">
         <span class="panel-title">👨‍🎓 My Students</span>
-        <a href="#" class="panel-link">View all →</a>
+        <a href="{% url 'my_students' %}" class="panel-link teacher">View all →</a>
       </div>
       <table class="data-table">
         <thead>
@@ -145,8 +118,8 @@
           <tr>
             <td>{{ student.user.get_full_name }}</td>
             <td>{{ student.admission_number }}</td>
-            <td><span class="badge badge-green">Present</span></td>
-            <td><a href="#" class="table-action">View</a></td>
+            <td>{% if student.today_status == 'present' %}<span class="badge badge-green">Present</span>{% elif student.today_status == 'late' %}<span class="badge badge-orange">Late</span>{% elif student.today_status == 'absent' %}<span class="badge badge-red">Absent</span>{% else %}<span class="badge">Not marked</span>{% endif %}</td>
+            <td><a href="{% url 'my_students' %}" class="table-action teacher">View</a></td>
           </tr>
           {% empty %}
           <tr><td colspan="4" class="empty-row">No students yet.</td></tr>

@@ -1,5 +1,9 @@
+import uuid
 from django.db import models
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator, MaxValueValidator
+from django.utils import timezone
 
 
 # ── Custom User ──────────────────────────────────────────
@@ -9,10 +13,16 @@ class User(AbstractUser):
         ('teacher', 'Teacher'),
         ('student', 'Student'),
     )
-    role           = models.CharField(max_length=10, choices=ROLES, default='admin')
+    role           = models.CharField(max_length=10, choices=ROLES, default='student')
     address        = models.TextField(max_length=200, blank=True, null=True)
     phone_number   = models.CharField(max_length=15, blank=True, null=True)
     profile_pic    = models.ImageField(upload_to='profile_pics/', blank=True, null=True)
+
+    def save(self, *args, **kwargs):
+        # Superusers made with `createsuperuser` are always admins
+        if self.is_superuser:
+            self.role = 'admin'
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.username} ({self.role})"  # fixed: was self.user_type
@@ -114,7 +124,10 @@ class Grade(models.Model):
     student      = models.ForeignKey(Student, on_delete=models.CASCADE)
     subject      = models.ForeignKey(Subject, on_delete=models.CASCADE)
     term         = models.CharField(max_length=10, choices=TERMS)
-    score        = models.DecimalField(max_digits=5, decimal_places=2)
+    score        = models.DecimalField(
+        max_digits=5, decimal_places=2,
+        validators=[MinValueValidator(0), MaxValueValidator(100)]
+    )
     grade_letter = models.CharField(max_length=2, blank=True)
     remarks      = models.TextField(blank=True)
 
@@ -138,12 +151,12 @@ class Grade(models.Model):
 # ── Fee Structure ─────────────────────────────────────────
 class FeeStructure(models.Model):
     class_name  = models.ForeignKey(Class, on_delete=models.CASCADE)
-    term        = models.CharField(max_length=10)
+    term        = models.CharField(max_length=10, choices=Grade.TERMS)
     amount      = models.DecimalField(max_digits=10, decimal_places=2)
     description = models.TextField(blank=True)
 
     def __str__(self):
-        return f"{self.class_name} | {self.term} — ${self.amount}"
+        return f"{self.class_name} | {self.get_term_display()} — ₦{self.amount}"
 
 
 # ── Fee Payment ───────────────────────────────────────────
@@ -153,6 +166,12 @@ class FeePayment(models.Model):
     amount_paid   = models.DecimalField(max_digits=10, decimal_places=2)
     date          = models.DateField(auto_now_add=True)
     receipt_number = models.CharField(max_length=30, unique=True, blank=True)
+
+    def save(self, *args, **kwargs):
+        # Auto-generate a unique receipt number, e.g. RCP-20261204-A1B2C3
+        if not self.receipt_number:
+            self.receipt_number = f"RCP-{timezone.now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.student} | Receipt #{self.receipt_number}"
@@ -176,5 +195,43 @@ class Timetable(models.Model):
     class Meta:
         unique_together = ('class_name', 'day', 'start_time')
 
+    def clean(self):
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
+            raise ValidationError("End time must be after start time.")
+        if self.subject_id and self.class_name_id and self.subject.class_name_id != self.class_name_id:
+            raise ValidationError("That subject belongs to a different class.")
+        # Same teacher can't be in two places at once
+        if self.subject_id and self.subject.teacher_id and self.day and self.start_time and self.end_time:
+            clash = Timetable.objects.filter(
+                subject__teacher=self.subject.teacher, day=self.day,
+                start_time__lt=self.end_time, end_time__gt=self.start_time,
+            ).exclude(pk=self.pk)
+            if clash.exists():
+                raise ValidationError(f"The teacher already has a lesson at that time: {clash.first()}")
+
     def __str__(self):
         return f"{self.class_name} | {self.subject} | {self.day} {self.start_time}–{self.end_time}"
+
+
+# ── Academic Session ──────────────────────────────────────
+class AcademicSession(models.Model):
+    name         = models.CharField(max_length=20, unique=True)      # e.g. "2025/2026"
+    current_term = models.CharField(max_length=10, choices=Grade.TERMS, default='term1')
+    is_current   = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-name']
+
+    def save(self, *args, **kwargs):
+        # Only one session can be current at a time
+        if self.is_current:
+            AcademicSession.objects.exclude(pk=self.pk).update(is_current=False)
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def current(cls):
+        return cls.objects.filter(is_current=True).first()
+
+    def __str__(self):
+        return f"{self.name}{' (current)' if self.is_current else ''}"
+

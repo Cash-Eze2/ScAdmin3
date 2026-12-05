@@ -1,0 +1,34 @@
+{% extends "page_base.html" %}
+{% block title %}Fee Status — ScAdmin{% endblock %}
+{% block page_title %}Fee Status{% endblock %}
+
+{% block content %}
+<section class="stats-grid three">
+  <div class="stat-card blue"><div class="stat-icon">🧾</div><div class="stat-number">₦{{ total }}</div><div class="stat-label">Total fees</div></div>
+  <div class="stat-card green"><div class="stat-icon">💳</div><div class="stat-number">₦{{ paid }}</div><div class="stat-label">Paid</div></div>
+  <div class="stat-card {% if balance > 0 %}orange{% else %}green{% endif %}"><div class="stat-icon">⚖️</div><div class="stat-number">₦{{ balance }}</div><div class="stat-label">Balance</div></div>
+</section>
+
+<section class="two-col">
+  <div class="panel">
+    <div class="panel-header"><span class="panel-title">Fees for my class</span></div>
+    <table class="data-table">
+      <thead><tr><th>Term</th><th>Amount</th><th>Description</th></tr></thead>
+      <tbody>
+        {% for fs in structures %}<tr><td>{{ fs.get_term_display }}</td><td>₦{{ fs.amount }}</td><td>{{ fs.description|default:"—" }}</td></tr>
+        {% empty %}<tr><td colspan="3" class="empty-row">No fees set for your class.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="panel">
+    <div class="panel-header"><span class="panel-title">My payments</span></div>
+    <table class="data-table">
+      <thead><tr><th>Date</th><th>Amount</th><th>Receipt</th></tr></thead>
+      <tbody>
+        {% for p in payments %}<tr><td>{{ p.date }}</td><td>₦{{ p.amount_paid }}</td><td><a href="{% url 'receipt' p.pk %}" class="table-action student">{{ p.receipt_number }}</a></td></tr>
+        {% empty %}<tr><td colspan="3" class="empty-row">No payments yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

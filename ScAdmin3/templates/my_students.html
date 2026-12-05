@@ -1,0 +1,29 @@
+{% extends "page_base.html" %}
+{% block title %}My Students — ScAdmin{% endblock %}
+{% block page_title %}My Students{% endblock %}
+{% block page_subtitle %}{% if my_class %}{{ my_class.name }} · {{ rows|length }} students{% endif %}{% endblock %}
+
+{% block content %}
+<div class="panel">
+  {% if not my_class %}
+    <div class="empty-state">You aren't the class teacher of any class yet.</div>
+  {% else %}
+  <table class="data-table">
+    <thead><tr><th>Name</th><th>Admission No.</th><th>Guardian</th><th>Guardian phone</th><th>Attendance</th></tr></thead>
+    <tbody>
+      {% for student, pct in rows %}
+      <tr>
+        <td>{{ student.user.get_full_name|default:student.user.username }}</td>
+        <td>{{ student.admission_number }}</td>
+        <td>{{ student.guardian_name|default:"—" }}</td>
+        <td>{{ student.guardian_phone|default:"—" }}</td>
+        <td>{% if pct is None %}—{% elif pct >= 80 %}<span class="badge badge-green">{{ pct }}%</span>{% elif pct >= 60 %}<span class="badge badge-orange">{{ pct }}%</span>{% else %}<span class="badge badge-red">{{ pct }}%</span>{% endif %}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="5" class="empty-row">No students enrolled in {{ my_class.name }} yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+{% endblock %}

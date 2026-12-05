@@ -1,0 +1,34 @@
+{% extends "page_base.html" %}
+{% block title %}Subjects — ScAdmin{% endblock %}
+{% block page_title %}{% if request.user.role == 'admin' %}Attendance &amp; Grades{% else %}My Subjects{% endif %}{% endblock %}
+{% block page_subtitle %}{% if request.user.role != 'student' %}Pick a subject to mark attendance or enter grades{% endif %}{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <table class="data-table">
+    <thead><tr><th>Subject</th><th>Code</th><th>Class</th><th>Teacher</th>{% if request.user.role != 'student' %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+      {% for s in subjects %}
+      <tr>
+        <td>{{ s.name }}</td>
+        <td>{{ s.code }}</td>
+        <td>{{ s.class_name }}</td>
+        <td>{{ s.teacher.user.get_full_name|default:"—" }}</td>
+        {% if request.user.role != 'student' %}
+        <td class="row-actions">
+          <a href="{% url 'mark_attendance' s.pk %}" class="table-action {{ request.user.role }}">✅ Attendance</a>
+          <a href="{% url 'enter_grades' s.pk %}" class="table-action {{ request.user.role }}">📊 Grades</a>
+        </td>
+        {% endif %}
+      </tr>
+      {% empty %}
+      <tr><td colspan="5" class="empty-row">
+        {% if request.user.role == 'teacher' %}No subjects are assigned to you yet. Ask an admin to set you as the teacher on a subject.
+        {% elif request.user.role == 'student' %}You aren't enrolled in a class yet.
+        {% else %}No subjects yet. <a href="{% url 'record_create' 'subjects' %}">Add one</a>.{% endif %}
+      </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "page_base.html" %}
+{% block title %}My Attendance — ScAdmin{% endblock %}
+{% block page_title %}My Attendance{% endblock %}
+{% block page_subtitle %}{% if pct is not None %}{{ pct }}% present overall{% endif %}{% endblock %}
+
+{% block content %}
+<section class="stats-grid three">
+  <div class="stat-card green"><div class="stat-icon">✅</div><div class="stat-number">{{ counts.present }}</div><div class="stat-label">Present</div></div>
+  <div class="stat-card orange"><div class="stat-icon">⏰</div><div class="stat-number">{{ counts.late }}</div><div class="stat-label">Late</div></div>
+  <div class="stat-card purple"><div class="stat-icon">❌</div><div class="stat-number">{{ counts.absent }}</div><div class="stat-label">Absent</div></div>
+</section>
+
+<div class="panel">
+  <table class="data-table">
+    <thead><tr><th>Date</th><th>Subject</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for a in page %}
+      <tr>
+        <td>{{ a.date|date:"D, M j, Y" }}</td>
+        <td>{{ a.subject.name }}</td>
+        <td><span class="badge {% if a.status == 'present' %}badge-green{% elif a.status == 'late' %}badge-orange{% else %}badge-red{% endif %}">{{ a.get_status_display }}</span></td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="3" class="empty-row">No attendance recorded yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if page.has_other_pages %}
+  <div class="pagination-sc">
+    {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">← Newer</a>{% endif %}
+    <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Older →</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

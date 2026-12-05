@@ -1,0 +1,40 @@
+{% extends "page_base.html" %}
+{% block title %}Grades — {{ subject.name }}{% endblock %}
+{% block page_title %}Grades: {{ subject.name }}{% endblock %}
+{% block page_subtitle %}{{ subject.class_name }} · leave a score blank to skip that student{% endblock %}
+
+{% block content %}
+<div class="panel">
+  <form method="get" class="toolbar">
+    <label>Term</label>
+    <select name="term" class="form-select" onchange="this.form.submit()">
+      {% for value, label in terms %}<option value="{{ value }}" {% if value == term %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </form>
+
+  {% for e in errors %}<div class="alert-banner error">{{ e }}</div>{% endfor %}
+
+  <form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="term" value="{{ term }}">
+    <table class="data-table">
+      <thead><tr><th>Student</th><th>Score (0–100)</th><th>Grade</th><th>Remarks</th></tr></thead>
+      <tbody>
+        {% for student, grade in rows %}
+        <tr>
+          <td>{{ student.user.get_full_name|default:student.user.username }}</td>
+          <td><input type="number" step="0.01" min="0" max="100" name="score_{{ student.pk }}" value="{{ grade.score|default_if_none:'' }}" class="form-control score-input"></td>
+          <td>{% if grade %}<span class="badge badge-green">{{ grade.grade_letter }}</span>{% else %}—{% endif %}</td>
+          <td><input type="text" name="remarks_{{ student.pk }}" value="{{ grade.remarks|default:'' }}" class="form-control"></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="empty-row">No students are enrolled in {{ subject.class_name }} for the current session.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if rows %}
+    <div class="form-actions"><button type="submit" class="btn-primary-sc">Save grades</button></div>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

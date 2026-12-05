@@ -3,8 +3,14 @@ from django.contrib.auth.admin import UserAdmin
 from .models import (
     User, Teacher, Student, Class, Subject,
     Enrollment, Attendance, Grade,
-    FeeStructure, FeePayment, Timetable, AcademicSession
+    FeeStructure, FeePayment, Timetable, AcademicSession,
+    Parent, Accountant, SchoolSettings, AuditLog, IdentityVerification,
+    Announcement, Assignment, Submission, Message,
 )
+
+admin.site.site_header = 'ScAdmin · Advanced admin'
+admin.site.site_title = 'ScAdmin admin'
+admin.site.index_title = 'Raw data (day-to-day work happens in the main app)'
 
 
 # ── User ──────────────────────────────────────────────────
@@ -18,9 +24,14 @@ class CustomUserAdmin(UserAdmin):
     # Add 'role' field to the user edit form
     fieldsets = UserAdmin.fieldsets + (
         ('School Info', {
-            'fields': ('role', 'phone_number', 'address', 'profile_pic')
+            'fields': ('role', 'phone_number', 'address', 'profile_pic', 'currency')
+        }),
+        ('Security', {
+            'fields': ('two_factor_enabled', 'failed_login_count', 'locked_until'),
+            'description': 'To reset 2-step sign-in or unlock someone, use Security in the main app.',
         }),
     )
+    readonly_fields = ('two_factor_enabled',)
 
     # Add 'role' field to the create user form
     add_fieldsets = UserAdmin.add_fieldsets + (
@@ -100,7 +111,7 @@ class FeeStructureAdmin(admin.ModelAdmin):
 # ── Fee Payment ───────────────────────────────────────────
 @admin.register(FeePayment)
 class FeePaymentAdmin(admin.ModelAdmin):
-    list_display  = ('student', 'fee_structure', 'amount_paid', 'date', 'receipt_number')
+    list_display  = ('student', 'fee_structure', 'amount_paid', 'method', 'date', 'receipt_number')
     search_fields = ('student__user__username', 'receipt_number')
     list_filter   = ('date', 'fee_structure')
 
@@ -118,3 +129,78 @@ class TimetableAdmin(admin.ModelAdmin):
 class AcademicSessionAdmin(admin.ModelAdmin):
     list_display = ('name', 'current_term', 'is_current')
 
+
+
+# ── People ────────────────────────────────────────────────
+@admin.register(Parent)
+class ParentAdmin(admin.ModelAdmin):
+    list_display  = ('user', 'relationship')
+    search_fields = ('user__username', 'user__first_name', 'user__last_name')
+    filter_horizontal = ('children',)
+
+
+@admin.register(Accountant)
+class AccountantAdmin(admin.ModelAdmin):
+    list_display  = ('user', 'employee_id')
+    search_fields = ('user__username', 'user__first_name', 'employee_id')
+
+
+# ── Settings, security and identity ───────────────────────
+@admin.register(SchoolSettings)
+class SchoolSettingsAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request):
+        return not SchoolSettings.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(AuditLog)
+class AuditLogAdmin(admin.ModelAdmin):
+    """Read-only: an audit log nobody can edit is the point of having one."""
+    list_display  = ('created_at', 'actor', 'action', 'detail', 'level', 'ip_address')
+    list_filter   = ('level',)
+    search_fields = ('action', 'detail', 'actor__username')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(IdentityVerification)
+class IdentityVerificationAdmin(admin.ModelAdmin):
+    # ID photos are private: review them in the main app (Identity checks), not here.
+    list_display  = ('user', 'masked_number', 'status', 'provider', 'updated_at')
+    list_filter   = ('status', 'provider')
+    search_fields = ('user__username', 'user__first_name', 'user__last_name', 'card_number')
+    exclude       = ('card_front', 'card_back', 'selfie')
+    readonly_fields = ('checks', 'provider', 'provider_note', 'consent_at', 'submitted_at', 'updated_at')
+
+
+# ── Communication & learning ──────────────────────────────
+@admin.register(Announcement)
+class AnnouncementAdmin(admin.ModelAdmin):
+    list_display = ('title', 'audience', 'pinned', 'author', 'created_at')
+    list_filter  = ('audience', 'pinned')
+
+
+@admin.register(Assignment)
+class AssignmentAdmin(admin.ModelAdmin):
+    list_display = ('title', 'subject', 'due_date', 'created_by')
+    list_filter  = ('subject',)
+
+
+@admin.register(Submission)
+class SubmissionAdmin(admin.ModelAdmin):
+    list_display = ('assignment', 'student', 'submitted_at', 'score')
+
+
+@admin.register(Message)
+class MessageAdmin(admin.ModelAdmin):
+    list_display  = ('subject', 'sender', 'recipient', 'created_at', 'read_at')
+    search_fields = ('subject', 'sender__username', 'recipient__username')

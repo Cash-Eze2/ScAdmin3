@@ -1,0 +1,29 @@
+{% extends "auth_base.html" %}
+{% load scadmin %}
+{% block title %}Sign in{% endblock %}
+{% block card %}
+<h1>Welcome back</h1>
+<p class="lead">Sign in to {{ school.school_name }}.</p>
+<form method="post" novalidate>
+  {% csrf_token %}
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <div class="form-field">
+    <label for="username">Username, email or ID</label>
+    <input class="form-control" id="username" name="username" value="{{ identifier }}" autocomplete="username"
+           placeholder="e.g. kofi.mensah or SCA-0142" required autofocus>
+  </div>
+  <div class="form-field">
+    <label for="password">Password</label>
+    <div class="input-icon">
+      <input class="form-control" type="password" id="password" name="password" autocomplete="current-password" required>
+      <button type="button" class="icon-btn toggle" data-toggle-password="password" aria-label="Show password">{% icon 'eye' %}</button>
+    </div>
+  </div>
+  <div class="auth-row">
+    <label><input type="checkbox" class="form-check-input" name="remember" value="1"> Remember this device for 30 days</label>
+    <a href="{% url 'password_reset' %}" class="link small">Forgot password?</a>
+  </div>
+  <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+</form>
+<p class="auth-foot">{% icon 'lock' 'i-sm' %} Protected by 2-step sign-in. Repeated wrong passwords lock the account for {{ school.lockout_minutes }} minutes.</p>
+{% endblock %}

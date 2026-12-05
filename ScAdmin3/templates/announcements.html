@@ -1,0 +1,23 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Announcements{% endblock %}
+{% block page_title %}Announcements{% endblock %}
+{% block page_subtitle %}News from the school{% endblock %}
+{% block top_actions %}{% if can_post %}<a href="{% url 'announcement_new' %}" class="btn btn-primary">{% icon 'plus' %} New announcement</a>{% endif %}{% endblock %}
+{% block content %}
+<div class="stack" style="max-width:820px">
+  {% for a in page %}
+  <article class="card">
+    <div class="card-head" style="margin-bottom:8px"><span class="card-title">{{ a.title }}</span>
+      {% if a.pinned %}<span class="badge gold">Pinned</span>{% endif %}<span class="badge muted" style="margin-left:auto">{{ a.get_audience_display }}</span></div>
+    <p style="white-space:pre-line;margin:0 0 10px">{{ a.body }}</p>
+    <div class="small faint">{{ a.author.display_name|default:"School office" }} · {{ a.created_at|date:"j M Y, H:i" }}</div>
+  </article>
+  {% empty %}
+  <div class="card"><div class="empty">{% icon 'megaphone' %}No announcements yet.</div></div>
+  {% endfor %}
+  {% if page.has_other_pages %}<div class="pagination" style="border:0">
+    {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?page={{ page.previous_page_number }}">Newer</a>{% endif %}
+    {% if page.has_next %}<a class="btn btn-light btn-sm" href="?page={{ page.next_page_number }}">Older</a>{% endif %}</div>{% endif %}
+</div>
+{% endblock %}

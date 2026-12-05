@@ -1,30 +1,19 @@
 {% extends "page_base.html" %}
-{% block title %}{{ title }} — ScAdmin{% endblock %}
+{% load scadmin %}
+{% block title %}{{ title }}{% endblock %}
 {% block page_title %}{{ title }}{% endblock %}
-
+{% block page_subtitle %}{{ subtitle }}{% endblock %}
 {% block content %}
-<div class="panel form-panel">
+<div class="card form-card">
+  {% if intro %}<div class="alert info" style="white-space:pre-line">{{ intro }}</div>{% endif %}
+  {% if empty_note %}<div class="alert warning">{{ empty_note }}</div>{% endif %}
   <form method="post" enctype="multipart/form-data" novalidate>
     {% csrf_token %}
-    {% if form.non_field_errors %}
-      <div class="alert-banner error">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>
-    {% endif %}
-
-    <div class="form-grid">
-      {% for field in form %}
-      <div class="form-field {% if field.errors %}has-error{% endif %}">
-        <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} *{% endif %}</label>
-        {{ field }}
-        {% if field.help_text %}<small class="help">{{ field.help_text|safe }}</small>{% endif %}
-        {% for e in field.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
-      </div>
-      {% endfor %}
-    </div>
-
+    {% include "partials/form_fields.html" %}
     <div class="form-actions">
-      <button type="submit" class="btn-primary-sc">Save</button>
-      <a href="{{ cancel_url|default:'/' }}" class="btn-secondary-sc">Cancel</a>
-      {% if extra_link %}<a href="{{ extra_link.1 }}" class="table-action admin toolbar-end">{{ extra_link.0 }} →</a>{% endif %}
+      <button type="submit" class="btn btn-primary">{{ submit_label|default:"Save" }}</button>
+      <a href="{{ cancel_url|default:'/' }}" class="btn btn-ghost">Cancel</a>
+      {% if extra_link %}<a href="{{ extra_link.1 }}" class="link small" style="margin-left:auto">{{ extra_link.0 }} →</a>{% endif %}
     </div>
   </form>
 </div>

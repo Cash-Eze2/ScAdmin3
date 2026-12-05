@@ -1,0 +1,33 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Homework{% endblock %}
+{% block page_title %}{% if child %}{{ child.user.first_name }}'s homework{% else %}Homework{% endif %}{% endblock %}
+{% block page_subtitle %}{{ student.current_class|default:"" }}{% endblock %}
+{% block content %}
+{% include "partials/child_switcher.html" %}
+<div class="card flush">
+  <table class="table stack-sm">
+    <thead><tr><th>Assignment</th><th>Subject</th><th>Due</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for a, sub in rows %}
+      <tr>
+        <td><strong>{{ a.title }}</strong>{% if a.instructions %}<div class="small muted">{{ a.instructions|truncatechars:80 }}</div>{% endif %}</td>
+        <td data-label="Subject">{{ a.subject.name }}</td>
+        <td data-label="Due">{{ a.due_date|date:"D j M" }}</td>
+        <td data-label="Status">
+          {% if sub.score is not None and sub %}<span class="badge green">{{ sub.score|floatformat:"-1" }}/{{ a.max_score }}</span>
+          {% elif sub %}<span class="badge blue">Handed in</span>
+          {% elif a.is_overdue %}<span class="badge red">Missing</span>
+          {% else %}<span class="badge gold">To do</span>{% endif %}
+          {% if sub.feedback %}<div class="small muted">“{{ sub.feedback }}”</div>{% endif %}
+        </td>
+        <td class="actions">
+          {% if a.attachment %}<a class="link small" href="{{ a.attachment.url }}">Attachment</a>{% endif %}
+          {% if request.user.role == 'student' and sub.score is None %}<a class="btn btn-sm {% if sub %}btn-light{% else %}btn-primary{% endif %}" href="{% url 'submit_assignment' a.pk %}">{% if sub %}Edit{% else %}Submit{% endif %}</a>{% endif %}
+        </td>
+      </tr>
+    {% empty %}<tr><td colspan="5" class="empty">{% icon 'clip' %}No homework has been set yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

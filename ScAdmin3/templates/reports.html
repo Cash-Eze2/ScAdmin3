@@ -1,31 +1,29 @@
 {% extends "page_base.html" %}
-{% block title %}Reports — ScAdmin{% endblock %}
+{% load scadmin %}
+{% block title %}Reports{% endblock %}
 {% block page_title %}Reports{% endblock %}
-{% block page_subtitle %}Fees and attendance for every student{% endblock %}
-
+{% block page_subtitle %}Fee balances and attendance for every student{% endblock %}
+{% block top_actions %}<a href="?filter={{ filter }}&export=csv" class="btn btn-light">{% icon 'download' %} Export CSV</a>{% endblock %}
 {% block content %}
-<div class="panel">
-  <div class="toolbar">
-    <a href="{% url 'reports' %}" class="{% if not filter %}btn-primary-sc{% else %}btn-secondary-sc{% endif %}">All students</a>
-    <a href="?filter=owing" class="{% if filter == 'owing' %}btn-primary-sc{% else %}btn-secondary-sc{% endif %}">Owing fees</a>
-  </div>
-  <table class="data-table">
-    <thead><tr><th>Student</th><th>Class</th><th>Attendance</th><th>Fees</th><th>Paid</th><th>Balance</th><th></th></tr></thead>
-    <tbody>
-      {% for r in rows %}
+<div class="tabs mb">
+  <a class="tab {% if filter != 'owing' %}active{% endif %}" href="?">All students</a>
+  <a class="tab {% if filter == 'owing' %}active{% endif %}" href="?filter=owing">Owing fees</a>
+</div>
+<div class="card flush">
+  <table class="table stack-sm">
+    <thead><tr><th>Student</th><th>Class</th><th>Attendance</th><th class="right">Fees</th><th class="right">Paid</th><th class="right">Balance</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}
       <tr>
-        <td>{{ r.student.user.get_full_name|default:r.student.user.username }}</td>
-        <td>{{ r.class }}</td>
-        <td>{% if r.attendance is None %}—{% else %}{{ r.attendance }}%{% endif %}</td>
-        <td>₦{{ r.total }}</td>
-        <td>₦{{ r.paid }}</td>
-        <td>{% if r.balance > 0 %}<span class="badge badge-red">₦{{ r.balance }}</span>{% else %}<span class="badge badge-green">Paid</span>{% endif %}</td>
-        <td><a href="{% url 'student_report_card' r.student.pk %}" class="table-action admin">Report card</a></td>
+        <td><div class="person"><span class="avatar sm">{{ r.student.user.initials }}</span>{{ r.student.user.display_name }}</div></td>
+        <td data-label="Class">{{ r.class }}</td>
+        <td data-label="Attendance"><span class="badge {{ r.attendance|pct_class }}">{% if r.attendance is not None %}{{ r.attendance }}%{% else %}—{% endif %}</span></td>
+        <td data-label="Fees" class="right nowrap">{{ r.total|money:currency_symbol }}</td>
+        <td data-label="Paid" class="right nowrap">{{ r.paid|money:currency_symbol }}</td>
+        <td data-label="Balance" class="right nowrap">{% if r.balance > 0 %}<strong style="color:var(--red)">{{ r.balance|money:currency_symbol }}</strong>{% else %}<span class="badge green">Paid</span>{% endif %}</td>
+        <td class="actions"><a class="link small" href="{% url 'record_create' 'payments' %}?student={{ r.student.pk }}">Payment</a>
+          {% if request.user.role == 'admin' %}<a class="link small" href="{% url 'student_report_card' r.student.pk %}">Report card</a>{% endif %}</td>
       </tr>
-      {% empty %}
-      <tr><td colspan="7" class="empty-row">{% if filter == 'owing' %}Nobody owes fees. 🎉{% else %}No students yet.{% endif %}</td></tr>
-      {% endfor %}
-    </tbody>
+    {% empty %}<tr><td colspan="7" class="empty">{% icon 'chart' %}{% if filter == 'owing' %}Nobody owes fees. Nice.{% else %}No students yet.{% endif %}</td></tr>{% endfor %}</tbody>
   </table>
 </div>
 {% endblock %}

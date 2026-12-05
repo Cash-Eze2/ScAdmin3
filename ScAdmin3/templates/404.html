@@ -1,10 +1,8 @@
-{% extends "base.html" %}
-{% block title %}Not found — ScAdmin{% endblock %}
-{% block body %}
-<div class="error-page"><div class="error-card">
-  <div class="error-code">404</div>
-  <h2>Page not found</h2>
-  <p>The page you're looking for doesn't exist or was removed.</p>
-  <a href="/" class="btn-primary-sc">Back to my dashboard</a>
-</div></div>
+{% extends "auth_base.html" %}
+{% block title %}404{% endblock %}
+{% block card %}
+<div class="faint" style="font-family:var(--serif);font-size:48px;line-height:1">404</div>
+<h1>We couldn't find that page</h1>
+<p class="lead">The link may be old, or the record was deleted.</p>
+<a class="btn btn-primary btn-block" href="/">Go to my dashboard</a>
 {% endblock %}

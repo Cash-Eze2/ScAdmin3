@@ -1,10 +1,8 @@
-{% extends "base.html" %}
-{% block title %}No access — ScAdmin{% endblock %}
-{% block body %}
-<div class="error-page"><div class="error-card">
-  <div class="error-code">403</div>
-  <h2>You don't have access to this page</h2>
-  <p>This page is for a different role.</p>
-  <a href="/" class="btn-primary-sc">Back to my dashboard</a>
-</div></div>
+{% extends "auth_base.html" %}
+{% block title %}403{% endblock %}
+{% block card %}
+<div class="faint" style="font-family:var(--serif);font-size:48px;line-height:1">403</div>
+<h1>You don't have access to this page</h1>
+<p class="lead">Your role can't open this page. If you think it should, ask the school admin.</p>
+<a class="btn btn-primary btn-block" href="/">Go to my dashboard</a>
 {% endblock %}

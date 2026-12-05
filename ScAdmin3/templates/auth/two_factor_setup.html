@@ -1,0 +1,27 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Set up 2-step sign-in{% endblock %}
+{% block page_title %}Set up 2-step sign-in{% endblock %}
+{% block page_subtitle %}{% if required %}Your school requires this for your role.{% else %}An extra code from your phone keeps your account safe even if your password leaks.{% endif %}{% endblock %}
+{% block content %}
+<div class="grid grid-2" style="max-width:980px">
+  <div class="card">
+    <div class="card-title">1 · Scan with your authenticator app</div>
+    <p class="muted">Use Google Authenticator, Microsoft Authenticator or any app that supports codes.</p>
+    <div class="qr">{{ qr_svg|safe }}</div>
+    <p class="small muted mt">Can't scan? Type this key into the app instead:</p>
+    <code style="font-size:15px;font-weight:600;letter-spacing:.06em">{{ secret }}</code>
+  </div>
+  <div class="card">
+    <div class="card-title">2 · Enter the 6-digit code</div>
+    <p class="muted">The code changes every 30 seconds. Enter the one showing now.</p>
+    <form method="post">
+      {% csrf_token %}
+      <input class="form-control code-input" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7"
+             placeholder="000000" autocomplete="one-time-code" required autofocus>
+      <button class="btn btn-primary btn-block mt">Turn on 2-step sign-in</button>
+    </form>
+    {% if not required %}<p class="small mt"><a class="link" href="{% url 'profile' %}">Not now</a></p>{% endif %}
+  </div>
+</div>
+{% endblock %}

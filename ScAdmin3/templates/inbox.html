@@ -1,0 +1,28 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Messages{% endblock %}
+{% block page_title %}Messages{% endblock %}
+{% block page_subtitle %}{% if unread_count %}{{ unread_count }} unread{% else %}You're all caught up{% endif %}{% endblock %}
+{% block top_actions %}<a href="{% url 'message_new' %}" class="btn btn-primary">{% icon 'send' %} New message</a>{% endblock %}
+{% block content %}
+<div class="tabs mb">
+  <a class="tab {% if box != 'sent' %}active{% endif %}" href="?box=inbox">Inbox</a>
+  <a class="tab {% if box == 'sent' %}active{% endif %}" href="?box=sent">Sent</a>
+</div>
+<div class="card">
+  <ul class="list">
+  {% for m in page %}
+    <li class="{% if box != 'sent' and not m.read_at %}unread{% endif %}">
+      {% if box == 'sent' %}<span class="avatar sm">{{ m.recipient.initials }}</span>{% else %}<span class="avatar sm">{{ m.sender.initials }}</span>{% endif %}
+      <a class="grow" href="{% url 'message_detail' m.pk %}">
+        <div class="title">{% if box == 'sent' %}To {{ m.recipient.display_name }}{% else %}{{ m.sender.display_name }}{% endif %} <span class="faint small">· {{ m.subject }}</span></div>
+        <div class="sub">{{ m.body|truncatechars:110 }}</div>
+      </a>
+      <span class="small faint nowrap">{{ m.created_at|date:"j M" }}</span>
+    </li>
+  {% empty %}
+    <li><div class="empty" style="width:100%">{% icon 'mail' %}{% if box == 'sent' %}You haven't sent any messages.{% else %}No messages yet.{% endif %}</div></li>
+  {% endfor %}
+  </ul>
+</div>
+{% endblock %}

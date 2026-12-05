@@ -1,0 +1,45 @@
+{% load scadmin %}
+<section class="grid grid-4 mt">
+  <a class="card stat" href="{% url 'my_attendance' %}">
+    <div class="stat-label"><span class="stat-icon">{% icon 'check' 'i-sm' %}</span>Attendance</div>
+    <div class="stat-value">{% if attendance_pct is not None %}{{ attendance_pct }}%{% else %}—{% endif %}</div>
+    <div class="stat-note">{% if today_status %}Today: {{ today_status|capfirst }}{% else %}this year{% endif %}</div>
+  </a>
+  <a class="card stat" href="{% url 'my_grades' %}">
+    <div class="stat-label"><span class="stat-icon">{% icon 'chart' 'i-sm' %}</span>Average</div>
+    <div class="stat-value">{% if average is not None %}{{ average }}%{% else %}—{% endif %}</div>
+    <div class="stat-note">{% if position %}Position {{ position }} of {{ class_size }}{% else %}{{ term_label }}{% endif %}</div>
+  </a>
+  <a class="card stat" href="{% url 'my_grades' %}">
+    <div class="stat-label"><span class="stat-icon">{% icon 'verified' 'i-sm' %}</span>Best subject</div>
+    <div class="stat-value" style="font-size:22px">{{ best.subject.name|default:"—" }}</div>
+    <div class="stat-note">{% if best %}{{ best.score|floatformat:0 }}% · {{ best.grade_letter }}{% else %}No results yet{% endif %}</div>
+  </a>
+  <a class="card stat" href="{% url 'homework' %}">
+    <div class="stat-label"><span class="stat-icon">{% icon 'clip' 'i-sm' %}</span>Homework</div>
+    <div class="stat-value">{{ homework|length }}</div>
+    <div class="stat-note">recent or coming up</div>
+  </a>
+</section>
+<section class="grid grid-2 mt">
+  <div class="card">
+    <div class="card-head"><span class="card-title">Homework</span><a class="link small" href="{% url 'homework' %}">All homework</a></div>
+    <ul class="list">
+      {% for a in homework %}
+        <li><div class="grow"><div class="title">{{ a.title }}</div><div class="sub">{{ a.subject.name }} · due {{ a.due_date|date:"D j M" }}</div></div>
+          {% if a.done %}<span class="badge green">Handed in</span>{% elif a.is_overdue %}<span class="badge red">Overdue</span>{% else %}<span class="badge gold">Due {{ a.due_date|date:"D" }}</span>{% endif %}
+          {% if not a.done and request.user.role == 'student' %}<a class="btn btn-sm btn-primary" href="{% url 'submit_assignment' a.pk %}">Submit</a>{% endif %}
+        </li>
+      {% empty %}<li class="muted">No homework right now.</li>{% endfor %}
+    </ul>
+  </div>
+  <div class="card">
+    <div class="card-head"><span class="card-title">Latest results</span><a class="link small" href="{% url 'report_card' %}">Report card</a></div>
+    <ul class="list">
+      {% for g in recent_grades %}
+        <li><div class="grow"><div class="title">{{ g.subject.name }}</div><div class="sub">{{ g.get_term_display }}</div></div>
+          <span class="badge {{ g.grade_letter|grade_class }}">{{ g.score|floatformat:0 }}% · {{ g.grade_letter }}</span></li>
+      {% empty %}<li class="muted">No results yet.</li>{% endfor %}
+    </ul>
+  </div>
+</section>

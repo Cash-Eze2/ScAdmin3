@@ -1,158 +1,31 @@
-{% extends "base.html" %}
-{% load static %}
-{% block title %}Student Dashboard — ScAdmin{% endblock %}
-
-{% block body %}
-<div class="dashboard-layout">
-
-  <!-- SIDEBAR -->
-  {% include "sidebar_student.html" %}
-
-  <!-- MAIN CONTENT -->
-  <main class="main-content">
-
-    <!-- TOP BAR -->
-    <header class="top-bar">
-      <div>
-        <h1 class="page-title">Hello, {{ request.user.first_name|default:request.user.username }} 👋</h1>
-        <p class="page-subtitle">
-          {% if student_profile %}
-            Admission No. <strong>{{ student_profile.admission_number }}</strong>
-          {% endif %}
-        </p>
-      </div>
-      <div class="top-bar-right">
-        <div class="date-chip">📅 {% now "l, N j, Y" %}</div>
-        <div class="avatar">{{ request.user.username|first|upper }}</div>
-      </div>
-    </header>
-
-    <!-- MESSAGES -->
-    {% if messages %}
-      {% for message in messages %}
-        <div class="alert-banner {{ message.tags }}">{{ message }}</div>
-      {% endfor %}
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Today{% endblock %}
+{% block page_title %}{{ greeting }}, {{ request.user.first_name|default:request.user.username }}{% endblock %}
+{% block page_subtitle %}{% if klass %}{{ klass }} · {{ term_label }}{% else %}{% now "l, j F" %}{% endif %}{% endblock %}
+{% block content %}
+{% if not student_profile %}
+  <div class="alert warning">Your student profile isn't set up yet. Please speak to the school office.</div>
+{% else %}
+<section class="grid grid-hero">
+  <div class="hero">
+    <div class="hero-label">{% icon 'clock' 'i-sm' %} Next up{% if next_day and next_day != today %} · {{ next_day|date:"l" }}{% endif %}</div>
+    {% if next_lesson %}
+      <div class="hero-value">{{ next_lesson.subject.name }}</div>
+      <div class="hero-of">{{ next_lesson.start_time|time:"H:i" }}–{{ next_lesson.end_time|time:"H:i" }}{% if next_lesson.subject.teacher %} · {{ next_lesson.subject.teacher.user.display_name }}{% endif %}</div>
+    {% else %}
+      <div class="hero-value">Free</div><div class="hero-of">No lessons on your timetable yet.</div>
     {% endif %}
-
-    <!-- STAT CARDS -->
-    <section class="stats-grid">
-      <div class="stat-card blue">
-        <div class="stat-icon">✅</div>
-        <div class="stat-number">{{ attendance_pct|default:"0" }}%</div>
-        <div class="stat-label">Attendance Rate</div>
-      </div>
-      <div class="stat-card green">
-        <div class="stat-icon">📊</div>
-        <div class="stat-number">{{ avg_grade|default:"—" }}</div>
-        <div class="stat-label">Average Grade</div>
-      </div>
-      <div class="stat-card orange">
-        <div class="stat-icon">📚</div>
-        <div class="stat-number">{{ total_subjects|default:"0" }}</div>
-        <div class="stat-label">Subjects</div>
-      </div>
-      <div class="stat-card red">
-        <div class="stat-icon">💳</div>
-        <div class="stat-number">₦{{ fee_balance|default:"0" }}</div>
-        <div class="stat-label">Fee Balance</div>
-      </div>
-    </section>
-
-    <!-- TIMETABLE + GRADES -->
-    <section class="two-col">
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">🗓️ Today's Classes</span>
-          <a href="{% url 'timetable_week' %}" class="panel-link student">Full timetable →</a>
-        </div>
-        {% for slot in todays_timetable %}
-        <div class="timetable-item">
-          <div class="slot-time">{{ slot.start_time|time:"H:i" }} – {{ slot.end_time|time:"H:i" }}</div>
-          <div>
-            <div class="slot-subject">{{ slot.subject.name }}</div>
-            <div class="slot-teacher">
-              {% if slot.subject.teacher %}{{ slot.subject.teacher.user.get_full_name }}{% else %}TBA{% endif %}
-            </div>
-          </div>
-        </div>
-        {% empty %}
-        <div class="empty-state">No classes today.</div>
-        {% endfor %}
-      </div>
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">📊 Recent Grades</span>
-          <a href="{% url 'my_grades' %}" class="panel-link student">All grades →</a>
-        </div>
-        {% for grade in recent_grades %}
-        <div class="grade-row">
-          <div class="grade-subject">{{ grade.subject.name }}</div>
-          <div class="grade-term">{{ grade.get_term_display }}</div>
-          <div class="grade-score">
-            <span class="grade-letter grade-{{ grade.grade_letter|lower|slice:':1' }}">{{ grade.grade_letter }}</span>
-            <span class="grade-num">{{ grade.score }}</span>
-          </div>
-        </div>
-        {% empty %}
-        <div class="empty-state">No grades yet.</div>
-        {% endfor %}
-      </div>
-
-    </section>
-
-    <!-- ATTENDANCE + FEES -->
-    <section class="two-col">
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">✅ Attendance Summary</span>
-        </div>
-        <div class="att-summary">
-          <div class="att-row">
-            <span class="att-dot green"></span>
-            <span class="att-text">Present</span>
-            <span class="att-count">{{ present_count|default:"0" }} days</span>
-          </div>
-          <div class="att-row">
-            <span class="att-dot red"></span>
-            <span class="att-text">Absent</span>
-            <span class="att-count">{{ absent_count|default:"0" }} days</span>
-          </div>
-          <div class="att-row">
-            <span class="att-dot orange"></span>
-            <span class="att-text">Late</span>
-            <span class="att-count">{{ late_count|default:"0" }} days</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">💳 Fee Status</span>
-        </div>
-        <div class="fee-row">
-          <span class="fee-label">Total Fee</span>
-          <span class="fee-value">₦{{ total_fee|default:"0.00" }}</span>
-        </div>
-        <div class="fee-divider"></div>
-        <div class="fee-row">
-          <span class="fee-label">Paid</span>
-          <span class="fee-value green-text">₦{{ amount_paid|default:"0.00" }}</span>
-        </div>
-        <div class="fee-row">
-          <span class="fee-label">Balance</span>
-          <span class="fee-value red-text">₦{{ fee_balance|default:"0.00" }}</span>
-        </div>
-        <div class="fee-divider"></div>
-        <div class="fee-status {% if fee_balance == 0 %}paid{% else %}owing{% endif %}">
-          {% if fee_balance == 0 %}✅ Fully Paid{% else %}⚠️ Balance Outstanding{% endif %}
-        </div>
-      </div>
-
-    </section>
-
-  </main>
-</div>
+    <div class="hero-foot"><a class="btn btn-gold btn-sm" href="{% url 'timetable_week' %}">Timetable</a></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><span class="card-title">School fees</span><a class="link small" href="{% url 'my_fees' %}">Details</a></div>
+    <div class="stat-value serif" style="font-size:30px;color:var(--ink)">{{ fee_balance|money:currency_symbol }}</div>
+    <div class="muted small">balance of {{ total_fee|money:currency_symbol }}</div>
+    <div class="progress light gold"><span style="width:{{ fee_pct }}%"></span></div>
+  </div>
+</section>
+{% include "partials/student_snapshot.html" %}
+<div class="mt">{% include "partials/announcements.html" %}</div>
+{% endif %}
 {% endblock %}

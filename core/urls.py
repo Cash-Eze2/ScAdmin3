@@ -1,24 +1,45 @@
 from django.urls import path
 from django.contrib.auth import views as auth_views
-from . import views
+from . import views, auth_views as sign_in
 
 urlpatterns = [
-    # Auth
-    path('',         views.user_login,  name='login'),    # root page = login
-    path('logout/',  views.user_logout, name='logout'),
-    path('password/', auth_views.PasswordChangeView.as_view(
-        template_name='record_form.html',
-        success_url='/profile/',
-        extra_context={'title': 'Change password', 'cancel_url': '/profile/'},
-    ), name='password_change'),
+    # ── Sign in / out ──
+    path('',                 sign_in.user_login,        name='login'),     # root page = sign in
+    path('login/verify/',    sign_in.two_factor_verify, name='two_factor_verify'),
+    path('logout/',          sign_in.user_logout,       name='logout'),
 
-    # Dashboards
+    # ── 2-step sign-in ──
+    path('security/2fa/setup/',        sign_in.two_factor_setup,        name='two_factor_setup'),
+    path('security/2fa/disable/',      sign_in.two_factor_disable,      name='two_factor_disable'),
+    path('security/2fa/backup-codes/', sign_in.backup_codes_regenerate, name='backup_codes'),
+
+    # ── Passwords ──
+    path('password/', auth_views.PasswordChangeView.as_view(
+        template_name='record_form.html', success_url='/profile/',
+        extra_context={'title': 'Change password', 'subtitle': 'My profile', 'cancel_url': '/profile/'},
+    ), name='password_change'),
+    path('password-reset/', auth_views.PasswordResetView.as_view(
+        template_name='auth/password_reset.html',
+        email_template_name='auth/password_reset_email.txt',
+        subject_template_name='auth/password_reset_subject.txt',
+    ), name='password_reset'),
+    path('password-reset/sent/', auth_views.PasswordResetDoneView.as_view(
+        template_name='auth/password_reset_done.html'), name='password_reset_done'),
+    path('reset/<uidb64>/<token>/', auth_views.PasswordResetConfirmView.as_view(
+        template_name='auth/password_reset_confirm.html'), name='password_reset_confirm'),
+    path('reset/done/', auth_views.PasswordResetCompleteView.as_view(
+        template_name='auth/password_reset_complete.html'), name='password_reset_complete'),
+
+    # ── Dashboards ──
+    path('home/',              sign_in.home,            name='dashboard'),
     path('admin-dashboard/',   views.admin_dashboard,   name='admin_dashboard'),
     path('teacher-dashboard/', views.teacher_dashboard, name='teacher_dashboard'),
     path('student-dashboard/', views.student_dashboard, name='student_dashboard'),
+    path('parent-dashboard/',  views.parent_dashboard,  name='parent_dashboard'),
+    path('fees/',              views.fees_overview,     name='fees_overview'),
 
-    # Admin: add / edit / delete any record type
-    # kind = students, teachers, classes, subjects, enrollments,
+    # ── Add / edit / delete any record type ──
+    # kind = students, teachers, parents, accountants, classes, subjects, enrollments,
     #        fee-structures, payments, timetable, sessions
     path('manage/<slug:kind>/',                 views.record_list,   name='record_list'),
     path('manage/<slug:kind>/new/',             views.record_form,   name='record_create'),
@@ -26,21 +47,42 @@ urlpatterns = [
     path('manage/<slug:kind>/<int:pk>/delete/', views.record_delete, name='record_delete'),
     path('reports/',                            views.reports,       name='reports'),
 
-    # Teaching
-    path('subjects/',                            views.subjects_overview, name='subjects_overview'),
-    path('subjects/<int:subject_id>/attendance/', views.mark_attendance,  name='mark_attendance'),
-    path('subjects/<int:subject_id>/grades/',     views.enter_grades,     name='enter_grades'),
-    path('my-students/',                         views.my_students,       name='my_students'),
-    path('timetable/',                           views.timetable_week,    name='timetable_week'),
+    # ── Teaching ──
+    path('subjects/',                             views.subjects_overview, name='subjects_overview'),
+    path('subjects/<int:subject_id>/attendance/', views.mark_attendance,   name='mark_attendance'),
+    path('subjects/<int:subject_id>/grades/',     views.enter_grades,      name='enter_grades'),
+    path('my-students/',                          views.my_students,       name='my_students'),
+    path('timetable/',                            views.timetable_week,    name='timetable_week'),
+    path('assignments/',                          views.assignments,       name='assignments'),
+    path('assignments/new/',                      views.assignment_new,    name='assignment_new'),
+    path('assignments/<int:pk>/',                 views.assignment_detail, name='assignment_detail'),
 
-    # Student records
-    path('my-grades/',              views.my_grades,     name='my_grades'),
-    path('my-attendance/',          views.my_attendance, name='my_attendance'),
-    path('my-fees/',                views.my_fees,       name='my_fees'),
-    path('report-card/',            views.report_card,   name='report_card'),
-    path('report-card/<int:pk>/',   views.report_card,   name='student_report_card'),
-    path('receipts/<int:pk>/',      views.receipt,       name='receipt'),
+    # ── Student & parent records ──
+    path('homework/',                 views.homework,          name='homework'),
+    path('homework/<int:pk>/submit/', views.submit_assignment, name='submit_assignment'),
+    path('my-grades/',                views.my_grades,         name='my_grades'),
+    path('my-attendance/',            views.my_attendance,     name='my_attendance'),
+    path('my-fees/',                  views.my_fees,           name='my_fees'),
+    path('report-card/',              views.report_card,       name='report_card'),
+    path('report-card/<int:pk>/',     views.report_card,       name='student_report_card'),
+    path('receipts/<int:pk>/',        views.receipt,           name='receipt'),
 
-    # Account
-    path('profile/', views.profile, name='profile'),
+    # ── Communication ──
+    path('announcements/',      views.announcements,    name='announcements'),
+    path('announcements/new/',  views.announcement_new, name='announcement_new'),
+    path('messages/',           views.inbox,            name='inbox'),
+    path('messages/new/',       views.message_new,      name='message_new'),
+    path('messages/<int:pk>/',  views.message_detail,   name='message_detail'),
+
+    # ── Ghana Card verification ──
+    path('verify-identity/',                         views.verify_identity, name='verify_identity'),
+    path('identity/',                                views.identity_queue,  name='identity_queue'),
+    path('identity/<int:pk>/',                       views.identity_review, name='identity_review'),
+    path('identity/file/<int:pk>/<slug:which>/',     views.identity_image,  name='identity_image'),
+
+    # ── Security & account ──
+    path('security/',                       views.security_settings, name='security_settings'),
+    path('security/unlock/<int:pk>/',       views.unlock_user,       name='unlock_user'),
+    path('security/reset-2fa/<int:pk>/',    views.reset_two_factor,  name='reset_two_factor'),
+    path('profile/',                        views.profile,           name='profile'),
 ]

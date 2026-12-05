@@ -1,33 +1,41 @@
 {% extends "page_base.html" %}
-{% block title %}Fee Status — ScAdmin{% endblock %}
-{% block page_title %}Fee Status{% endblock %}
-
+{% load scadmin %}
+{% block title %}Fees{% endblock %}
+{% block page_title %}{% if child %}{{ child.user.first_name }}'s fees{% else %}My fees{% endif %}{% endblock %}
+{% block page_subtitle %}{{ student.current_class|default:"" }}{% endblock %}
 {% block content %}
-<section class="stats-grid three">
-  <div class="stat-card blue"><div class="stat-icon">🧾</div><div class="stat-number">₦{{ total }}</div><div class="stat-label">Total fees</div></div>
-  <div class="stat-card green"><div class="stat-icon">💳</div><div class="stat-number">₦{{ paid }}</div><div class="stat-label">Paid</div></div>
-  <div class="stat-card {% if balance > 0 %}orange{% else %}green{% endif %}"><div class="stat-icon">⚖️</div><div class="stat-number">₦{{ balance }}</div><div class="stat-label">Balance</div></div>
+{% include "partials/child_switcher.html" %}
+<section class="grid grid-hero">
+  <div class="hero">
+    <div class="hero-label">{% icon 'wallet' 'i-sm' %} Balance</div>
+    <div class="hero-value">{{ balance|money:currency_symbol }}</div>
+    <div class="hero-of">{{ paid|money:currency_symbol }} paid of {{ total|money:currency_symbol }}</div>
+    <div class="progress"><span style="width:{{ pct }}%"></span></div>
+    {% if balance <= 0 and total %}<div class="hero-foot"><span class="badge green">All paid. Thank you.</span></div>{% endif %}
+  </div>
+  <div class="card">
+    <div class="card-head"><span class="card-title">How to pay</span></div>
+    <p style="white-space:pre-line;margin:0">{{ school.payment_instructions }}</p>
+  </div>
 </section>
-
-<section class="two-col">
-  <div class="panel">
-    <div class="panel-header"><span class="panel-title">Fees for my class</span></div>
-    <table class="data-table">
-      <thead><tr><th>Term</th><th>Amount</th><th>Description</th></tr></thead>
-      <tbody>
-        {% for fs in structures %}<tr><td>{{ fs.get_term_display }}</td><td>₦{{ fs.amount }}</td><td>{{ fs.description|default:"—" }}</td></tr>
-        {% empty %}<tr><td colspan="3" class="empty-row">No fees set for your class.</td></tr>{% endfor %}
-      </tbody>
+<section class="grid grid-2 mt">
+  <div class="card flush">
+    <div class="card-head"><span class="card-title">Fees this year</span></div>
+    <table class="table stack-sm">
+      <thead><tr><th>Term</th><th class="right">Amount</th><th>Description</th></tr></thead>
+      <tbody>{% for fs in structures %}
+        <tr><td><strong>{{ fs.get_term_display }}</strong></td><td data-label="Amount" class="right nowrap">{{ fs.amount|money:currency_symbol }}</td><td data-label="Description">{{ fs.description|default:"—" }}</td></tr>
+      {% empty %}<tr><td colspan="3" class="empty">No fees set for this class yet.</td></tr>{% endfor %}</tbody>
     </table>
   </div>
-  <div class="panel">
-    <div class="panel-header"><span class="panel-title">My payments</span></div>
-    <table class="data-table">
-      <thead><tr><th>Date</th><th>Amount</th><th>Receipt</th></tr></thead>
-      <tbody>
-        {% for p in payments %}<tr><td>{{ p.date }}</td><td>₦{{ p.amount_paid }}</td><td><a href="{% url 'receipt' p.pk %}" class="table-action student">{{ p.receipt_number }}</a></td></tr>
-        {% empty %}<tr><td colspan="3" class="empty-row">No payments yet.</td></tr>{% endfor %}
-      </tbody>
+  <div class="card flush">
+    <div class="card-head"><span class="card-title">Payments & receipts</span></div>
+    <table class="table stack-sm">
+      <thead><tr><th>Date</th><th class="right">Amount</th><th>Method</th><th></th></tr></thead>
+      <tbody>{% for p in payments %}
+        <tr><td><strong>{{ p.date|date:"j M Y" }}</strong></td><td data-label="Amount" class="right nowrap">{{ p.amount_paid|money:currency_symbol }}</td>
+          <td data-label="Method">{{ p.get_method_display }}</td><td class="actions"><a class="link small" href="{% url 'receipt' p.pk %}">{{ p.receipt_number }}</a></td></tr>
+      {% empty %}<tr><td colspan="4" class="empty">No payments yet.</td></tr>{% endfor %}</tbody>
     </table>
   </div>
 </section>

@@ -1,0 +1,80 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Verify your Ghana Card{% endblock %}
+{% block page_title %}Verify your Ghana Card{% endblock %}
+{% block page_subtitle %}{% if required %}Required for staff before you can use ScAdmin.{% else %}Optional for you. Verified accounts get a badge the school can trust.{% endif %}{% endblock %}
+{% block content %}
+<div style="max-width:720px">
+  <ol class="steps mb">
+    <li class="done"><span class="dot">{% icon 'check' 'i-sm' %}</span><span>Account</span></li>
+    <li class="{% if step == 3 %}done{% else %}current{% endif %}"><span class="dot">{% if step == 3 %}{% icon 'check' 'i-sm' %}{% else %}2{% endif %}</span><span>Ghana Card</span></li>
+    <li class="{% if step == 3 %}done{% endif %}"><span class="dot">{% if step == 3 %}{% icon 'check' 'i-sm' %}{% else %}3{% endif %}</span><span>Verified</span></li>
+  </ol>
+
+  {% if verification %}
+    {% if verification.status == 'verified' %}
+      <div class="card">
+        <div class="shield-badge" style="background:var(--green-soft);color:var(--green)">{% icon 'verified' 'i-lg' %}</div>
+        <h2 class="serif" style="margin:12px 0 4px">You're verified</h2>
+        <p class="muted">Card {{ verification.masked_number }} · checked {{ verification.updated_at|date:"j M Y" }}{% if verification.provider %} via {{ verification.provider|capfirst }}{% endif %}.</p>
+        <a class="btn btn-primary" href="{% url 'dashboard' %}">Continue</a>
+      </div>
+    {% elif verification.status == 'review' %}
+      <div class="alert warning">{% icon 'clock' %} <span><strong>A person is checking your details.</strong> {{ verification.provider_note }} You'll get access as soon as an admin approves it.</span></div>
+    {% elif verification.status == 'pending' %}
+      <div class="alert info">{% icon 'clock' %} <span><strong>We couldn't finish the check yet.</strong> {{ verification.provider_note }}</span></div>
+      <form method="post" class="mb">{% csrf_token %}<input type="hidden" name="action" value="recheck"><button class="btn btn-light">Try the check again</button></form>
+    {% elif verification.status == 'rejected' %}
+      <div class="alert error">{% icon 'alert' %} <span><strong>Please submit again.</strong> {{ verification.reason|default:verification.provider_note }}</span></div>
+    {% endif %}
+  {% endif %}
+
+  {% if form %}
+  <div class="card">
+    <form method="post" enctype="multipart/form-data" novalidate>
+      {% csrf_token %}
+      {% if form.non_field_errors %}<div class="alert error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+      <div class="form-grid">
+        <div class="form-field {% if form.card_number.errors %}has-error{% endif %}">
+          <label for="{{ form.card_number.id_for_label }}">Ghana Card number <span class="faint">*</span></label>
+          {{ form.card_number }}
+          <small class="help">Printed on the front, like GHA-123456789-0.</small>
+          {% for e in form.card_number.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
+        </div>
+        <div class="form-field {% if form.date_of_birth.errors %}has-error{% endif %}">
+          <label for="{{ form.date_of_birth.id_for_label }}">Date of birth</label>
+          {{ form.date_of_birth }}
+          <small class="help">Helps us match your card.</small>
+          {% for e in form.date_of_birth.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
+        </div>
+      </div>
+      <div class="upload-grid mt">
+        {% for field in form %}{% if field.name == 'card_front' or field.name == 'card_back' or field.name == 'selfie' %}
+          <label class="upload-tile {% if field.errors %}has-error{% endif %}" for="{{ field.id_for_label }}">
+            <span class="upload-preview" data-preview-for="{{ field.id_for_label }}">{% if field.name == 'selfie' %}{% icon 'user' 'i-lg' %}{% else %}{% icon 'idcard' 'i-lg' %}{% endif %}</span>
+            <strong>{{ field.label }}</strong>
+            <span class="small muted">{% if field.name == 'selfie' %}Face the camera, good light{% else %}Flat, all corners showing{% endif %}</span>
+            {% if not field.field.required %}<span class="small faint">On file. Upload only to replace.</span>{% endif %}
+            <input type="file" name="{{ field.html_name }}" id="{{ field.id_for_label }}" accept="image/*" {% if field.name == 'selfie' %}capture="user"{% else %}capture="environment"{% endif %} class="sr-only" data-upload-preview>
+            {% for e in field.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
+          </label>
+        {% endif %}{% endfor %}
+      </div>
+      <div class="form-field check mt {% if form.consent.errors %}has-error{% endif %}">
+        {{ form.consent }}
+        <div><label for="{{ form.consent.id_for_label }}">{{ form.consent.label }}</label>
+        {% for e in form.consent.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary">{% icon 'shield' %} Verify my card</button>
+        {% if not required %}<a class="btn btn-ghost" href="{% url 'dashboard' %}">Not now</a>{% endif %}
+      </div>
+      <p class="small faint mt">{% icon 'lock' 'i-sm' %} Your photos are stored privately. Only school admins can see them, and only to confirm who you are.</p>
+    </form>
+  </div>
+  {% endif %}
+  {% if required and verification.status != 'verified' %}
+    <p class="small muted mt"><a class="link" href="{% url 'logout' %}">Sign out</a> and finish later.</p>
+  {% endif %}
+</div>
+{% endblock %}

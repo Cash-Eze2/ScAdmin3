@@ -17,10 +17,18 @@ Including another URLconf
 
 from django.contrib import admin
 from django.urls import path, include
+from django.views.generic import RedirectView
 from django.conf import settings
 from django.conf.urls.static import static
 
 urlpatterns = [
+    # Django admin uses the app's own sign-in, so 2-step sign-in and lockout apply there too.
+    path('admin/login/', RedirectView.as_view(url='/?next=/admin/', query_string=False)),
     path('admin/', admin.site.urls),
     path('', include('core.urls')),
-] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+]
+if settings.DEBUG:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+handler403 = 'core.views.permission_denied'
+handler404 = 'core.views.page_not_found'

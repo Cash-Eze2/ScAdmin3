@@ -1,20 +1,31 @@
 from django import forms
 from django.db import transaction
 from django.db.models import Sum
+from django.utils import timezone
 from .models import (
-    User, Student, Teacher, Class, Subject, Enrollment,
+    User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment,
     FeeStructure, FeePayment, Timetable, AcademicSession,
+    SchoolSettings, IdentityVerification, Announcement, Assignment, Submission, Message,
+    ghana_card_validator,
 )
 
 
 class StyledFormMixin:
-    """Adds Bootstrap's form-control class to every field."""
+    """Adds the design system's input classes to every field."""
     def _style(self):
         for field in self.fields.values():
-            css = 'form-check-input' if isinstance(field.widget, forms.CheckboxInput) else 'form-control'
-            if isinstance(field.widget, forms.Select):
+            w = field.widget
+            if isinstance(w, forms.CheckboxInput):
+                css = 'form-check-input'
+            elif isinstance(w, (forms.CheckboxSelectMultiple, forms.RadioSelect)):
+                css = 'choice-list'
+            elif isinstance(w, (forms.Select, forms.SelectMultiple)):
                 css = 'form-select'
-            field.widget.attrs.setdefault('class', css)
+            elif isinstance(w, forms.ClearableFileInput):
+                css = 'form-file'
+            else:
+                css = 'form-control'
+            w.attrs.setdefault('class', css)
 
 
 # ── Person forms: create the login (User) and the profile together ──
@@ -82,6 +93,34 @@ class TeacherForm(PersonForm):
         fields = ['employee_id', 'qualification']
 
 
+class AccountantForm(PersonForm):
+    role = 'accountant'
+
+    class Meta:
+        model  = Accountant
+        fields = ['employee_id']
+
+
+class ParentForm(PersonForm):
+    role = 'parent'
+
+    class Meta:
+        model  = Parent
+        fields = ['relationship', 'occupation', 'children']
+        widgets = {'children': forms.SelectMultiple(attrs={'size': 6})}
+        help_texts = {'children': 'Hold Ctrl (Cmd on Mac) to pick more than one child.'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['children'].queryset = Student.objects.select_related('user').order_by('user__last_name')
+
+    @transaction.atomic
+    def save(self, commit=True):
+        profile = super().save(commit)
+        self.save_m2m()
+        return profile
+
+
 # ── Simple model forms ──
 def simple_form(model_cls, field_list, widget_map=None):
     class _Form(StyledFormMixin, forms.ModelForm):
@@ -111,7 +150,7 @@ TimetableForm       = simple_form(Timetable, ['class_name', 'subject', 'day', 's
 class FeePaymentForm(StyledFormMixin, forms.ModelForm):
     class Meta:
         model  = FeePayment
-        fields = ['student', 'fee_structure', 'amount_paid']
+        fields = ['student', 'fee_structure', 'amount_paid', 'method', 'reference']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -135,9 +174,150 @@ class FeePaymentForm(StyledFormMixin, forms.ModelForm):
 class ProfileForm(StyledFormMixin, forms.ModelForm):
     class Meta:
         model  = User
-        fields = ['first_name', 'last_name', 'email', 'phone_number', 'address', 'profile_pic']
+        fields = ['first_name', 'last_name', 'email', 'phone_number', 'address', 'currency', 'profile_pic']
         widgets = {'address': forms.Textarea(attrs={'rows': 2})}
+        help_texts = {'currency': 'How money amounts are shown to you. Amounts are not converted.'}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._style()
+
+
+# ══════════════════════════════════════════════════════════
+#   SECURITY & IDENTITY
+# ══════════════════════════════════════════════════════════
+class SchoolSettingsForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model  = SchoolSettings
+        fields = ['school_name', 'school_motto', 'require_2fa_staff', 'require_2fa_parents',
+                  'require_id_staff', 'lockout_threshold', 'lockout_minutes',
+                  'session_timeout_minutes', 'payment_instructions']
+        widgets = {'payment_instructions': forms.Textarea(attrs={'rows': 3})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+
+class IdentityForm(StyledFormMixin, forms.ModelForm):
+    consent = forms.BooleanField(
+        label="I consent to the school checking my Ghana Card details with the National "
+              "Identification Authority, in line with the Data Protection Act, 2012 (Act 843).")
+
+    class Meta:
+        model  = IdentityVerification
+        fields = ['card_number', 'date_of_birth', 'card_front', 'card_back', 'selfie']
+        labels = {'card_number': 'Ghana Card number', 'card_front': 'Front of card',
+                  'card_back': 'Back of card', 'selfie': 'Selfie'}
+        widgets = {
+            'card_number': forms.TextInput(attrs={'placeholder': 'GHA-123456789-0', 'autocomplete': 'off',
+                                                  'pattern': r'GHA-\d{9}-\d', 'inputmode': 'text'}),
+            'date_of_birth': forms.DateInput(attrs={'type': 'date'}),
+            'card_front': forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}),
+            'card_back': forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}),
+            'selfie': forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'user'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Photos are required the first time; a resubmission may keep the photos already on file.
+        for name in ('card_front', 'card_back', 'selfie'):
+            self.fields[name].required = not getattr(self.instance, name, None)
+        self._style()
+
+    def clean_card_number(self):
+        number = self.cleaned_data['card_number'].strip().upper().replace(' ', '')
+        ghana_card_validator(number)
+        taken = IdentityVerification.objects.filter(card_number=number)
+        if self.instance.user_id:
+            taken = taken.exclude(user_id=self.instance.user_id)
+        if taken.exists():
+            raise forms.ValidationError("This Ghana Card is already linked to another account.")
+        return number
+
+    def clean(self):
+        data = super().clean()
+        for name in ('card_front', 'card_back', 'selfie'):
+            f = data.get(name)
+            if f and hasattr(f, 'size') and f.size > 6 * 1024 * 1024:
+                self.add_error(name, 'Photo is too large (max 6 MB).')
+        return data
+
+
+class RejectForm(StyledFormMixin, forms.Form):
+    reason = forms.CharField(max_length=255, widget=forms.TextInput(
+        attrs={'placeholder': 'e.g. Selfie does not match the card photo'}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+
+# ══════════════════════════════════════════════════════════
+#   COMMUNICATION & LEARNING
+# ══════════════════════════════════════════════════════════
+class AnnouncementForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model  = Announcement
+        fields = ['title', 'body', 'audience', 'pinned']
+        widgets = {'body': forms.Textarea(attrs={'rows': 5})}
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None and user.role == 'teacher':
+            self.fields['audience'].choices = [c for c in Announcement.AUDIENCES if c[0] in ('students', 'parents')]
+            del self.fields['pinned']
+        self._style()
+
+
+class AssignmentForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model  = Assignment
+        fields = ['subject', 'title', 'instructions', 'due_date', 'max_score', 'attachment']
+        widgets = {'instructions': forms.Textarea(attrs={'rows': 4}),
+                   'due_date': forms.DateInput(attrs={'type': 'date'})}
+
+    def __init__(self, *args, subjects=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if subjects is not None:
+            self.fields['subject'].queryset = subjects
+        self._style()
+
+    def clean_due_date(self):
+        due = self.cleaned_data['due_date']
+        if not self.instance.pk and due < timezone.localdate():
+            raise forms.ValidationError("The due date can't be in the past.")
+        return due
+
+
+class SubmissionForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model  = Submission
+        fields = ['text', 'file']
+        labels = {'text': 'Your answer', 'file': 'Attach a file (optional)'}
+        widgets = {'text': forms.Textarea(attrs={'rows': 6})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+    def clean(self):
+        data = super().clean()
+        if not data.get('text') and not data.get('file') and not self.instance.file:
+            raise forms.ValidationError("Write an answer or attach a file.")
+        return data
+
+
+class MessageForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model  = Message
+        fields = ['recipient', 'subject', 'body']
+        labels = {'recipient': 'To'}
+        widgets = {'body': forms.Textarea(attrs={'rows': 6})}
+
+    def __init__(self, *args, recipients=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if recipients is not None:
+            self.fields['recipient'].queryset = recipients
+        self.fields['recipient'].label_from_instance = lambda u: f"{u.display_name} · {u.get_role_display()}"
         self._style()

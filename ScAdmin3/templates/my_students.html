@@ -1,29 +1,26 @@
 {% extends "page_base.html" %}
-{% block title %}My Students — ScAdmin{% endblock %}
-{% block page_title %}My Students{% endblock %}
-{% block page_subtitle %}{% if my_class %}{{ my_class.name }} · {{ rows|length }} students{% endif %}{% endblock %}
-
+{% load scadmin %}
+{% block title %}My students{% endblock %}
+{% block page_title %}My students{% endblock %}
+{% block page_subtitle %}{% if my_class %}{{ my_class }} · {{ rows|length }} student{{ rows|length|pluralize }}{% else %}You're not a class teacher yet{% endif %}{% endblock %}
 {% block content %}
-<div class="panel">
-  {% if not my_class %}
-    <div class="empty-state">You aren't the class teacher of any class yet.</div>
-  {% else %}
-  <table class="data-table">
-    <thead><tr><th>Name</th><th>Admission No.</th><th>Guardian</th><th>Guardian phone</th><th>Attendance</th></tr></thead>
+<div class="card flush">
+  <table class="table stack-sm">
+    <thead><tr><th>Student</th><th>Admission No.</th><th>Attendance</th><th>Average</th><th>Guardian</th><th></th></tr></thead>
     <tbody>
-      {% for student, pct in rows %}
+    {% for s, pct, avg in rows %}
       <tr>
-        <td>{{ student.user.get_full_name|default:student.user.username }}</td>
-        <td>{{ student.admission_number }}</td>
-        <td>{{ student.guardian_name|default:"—" }}</td>
-        <td>{{ student.guardian_phone|default:"—" }}</td>
-        <td>{% if pct is None %}—{% elif pct >= 80 %}<span class="badge badge-green">{{ pct }}%</span>{% elif pct >= 60 %}<span class="badge badge-orange">{{ pct }}%</span>{% else %}<span class="badge badge-red">{{ pct }}%</span>{% endif %}</td>
+        <td><div class="person"><span class="avatar sm">{{ s.user.initials }}</span>{{ s.user.display_name }}</div></td>
+        <td data-label="Admission No.">{{ s.admission_number }}</td>
+        <td data-label="Attendance"><span class="badge {{ pct|pct_class }}">{% if pct is not None %}{{ pct }}%{% else %}—{% endif %}</span></td>
+        <td data-label="Average"><span class="badge {{ avg|pct_class }}">{% if avg is not None %}{{ avg }}%{% else %}—{% endif %}</span></td>
+        <td data-label="Guardian">{{ s.guardian_name|default:"—" }}{% if s.guardian_phone %} · <a class="link" href="tel:{{ s.guardian_phone }}">{{ s.guardian_phone }}</a>{% endif %}</td>
+        <td class="actions">{% with p=s.parents.first %}{% if p %}<a class="link small" href="{% url 'message_new' %}?to={{ p.user_id }}">Message parent</a>{% endif %}{% endwith %}</td>
       </tr>
-      {% empty %}
-      <tr><td colspan="5" class="empty-row">No students enrolled in {{ my_class.name }} yet.</td></tr>
-      {% endfor %}
+    {% empty %}
+      <tr><td colspan="6" class="empty">{% icon 'users' %}{% if my_class %}No students enrolled yet.{% else %}Ask the admin to make you a class teacher.{% endif %}</td></tr>
+    {% endfor %}
     </tbody>
   </table>
-  {% endif %}
 </div>
 {% endblock %}

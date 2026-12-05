@@ -1,22 +1,25 @@
 {% extends "page_base.html" %}
-{% block title %}My Grades — ScAdmin{% endblock %}
-{% block page_title %}My Grades{% endblock %}
-{% block top_actions %}<a href="{% url 'report_card' %}" class="btn-secondary-sc">📋 Report card</a>{% endblock %}
-
+{% load scadmin %}
+{% block title %}Results{% endblock %}
+{% block page_title %}{% if child %}{{ child.user.first_name }}'s results{% else %}My results{% endif %}{% endblock %}
+{% block page_subtitle %}All terms{% endblock %}
+{% block top_actions %}<a href="{% url 'report_card' %}" class="btn btn-primary">{% icon 'printer' %} Report card</a>{% endblock %}
 {% block content %}
-{% for label, grades, avg in by_term %}
-<div class="panel">
-  <div class="panel-header"><span class="panel-title">{{ label }}</span><span class="badge badge-green">Average {{ avg }}</span></div>
-  <table class="data-table">
+{% include "partials/child_switcher.html" %}
+{% for key, label, grades, avg in by_term %}
+<div class="card flush mb">
+  <div class="card-head"><span class="card-title">{{ label }}</span><span class="badge {{ avg|pct_class }}" style="margin-left:auto">Average {{ avg }}%</span>
+    <a class="link small" href="{% url 'report_card' %}?term={{ key }}" style="margin-left:12px">Report card</a></div>
+  <table class="table stack-sm">
     <thead><tr><th>Subject</th><th>Score</th><th>Grade</th><th>Remarks</th></tr></thead>
-    <tbody>
-      {% for g in grades %}
-      <tr><td>{{ g.subject.name }}</td><td>{{ g.score }}</td><td><strong>{{ g.grade_letter }}</strong></td><td>{{ g.remarks|default:"—" }}</td></tr>
-      {% endfor %}
-    </tbody>
+    <tbody>{% for g in grades %}
+      <tr><td><strong>{{ g.subject.name }}</strong></td><td data-label="Score">{{ g.score|floatformat:1 }}%</td>
+        <td data-label="Grade"><span class="badge {{ g.grade_letter|grade_class }}">{{ g.grade_letter }}</span></td>
+        <td data-label="Remarks">{{ g.remarks|default:"—" }}</td></tr>
+    {% endfor %}</tbody>
   </table>
 </div>
 {% empty %}
-<div class="panel"><div class="empty-state">No grades recorded yet.</div></div>
+<div class="card"><div class="empty">{% icon 'chart' %}No results yet. They'll appear here as teachers enter them.</div></div>
 {% endfor %}
 {% endblock %}

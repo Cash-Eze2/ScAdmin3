@@ -1,0 +1,17 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}{{ msg.subject }}{% endblock %}
+{% block page_title %}{{ msg.subject }}{% endblock %}
+{% block page_subtitle %}{{ msg.sender.display_name }} → {{ msg.recipient.display_name }}{% endblock %}
+{% block top_actions %}
+  <a href="{% url 'inbox' %}" class="btn btn-light">{% icon 'back' %} Messages</a>
+  {% if msg.recipient == request.user %}<a href="{% url 'message_new' %}?reply={{ msg.pk }}" class="btn btn-primary">{% icon 'send' %} Reply</a>{% endif %}
+{% endblock %}
+{% block content %}
+<div class="card" style="max-width:820px">
+  {% for t in thread %}
+    <div class="bubble {% if t.sender == request.user %}mine{% endif %}"><div class="meta">{{ t.sender.display_name }} · {{ t.created_at|date:"j M, H:i" }}</div><div style="white-space:pre-line">{{ t.body }}</div></div>
+  {% endfor %}
+  <div class="bubble {% if msg.sender == request.user %}mine{% endif %}"><div class="meta">{{ msg.sender.display_name }} · {{ msg.sender.get_role_display }} · {{ msg.created_at|date:"j M, H:i" }}</div><div style="white-space:pre-line">{{ msg.body }}</div></div>
+</div>
+{% endblock %}

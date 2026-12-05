@@ -1,0 +1,30 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Home{% endblock %}
+{% block page_title %}{{ greeting }}, {{ request.user.first_name|default:request.user.username }}{% endblock %}
+{% block page_subtitle %}{% if child %}{{ child.user.display_name }}{% if klass %} · {{ klass }}{% endif %} · {{ term_label }}{% endif %}{% endblock %}
+{% block top_actions %}
+  {% if class_teacher %}<a href="{% url 'message_new' %}?to={{ class_teacher.user_id }}" class="btn btn-light">{% icon 'mail' %} Message class teacher</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% if not request.user.id_verified %}
+  <div class="alert info">{% icon 'shield' %} <span>Verify your Ghana Card to get a verified badge the school can trust. It's optional for parents. <a class="link" href="{% url 'verify_identity' %}">Verify now</a></span></div>
+{% endif %}
+{% if not child %}
+  <div class="card"><div class="empty">{% icon 'family' %}No children are linked to your account yet. Ask the school office to link them.</div></div>
+{% else %}
+{% include "partials/child_switcher.html" %}
+<section class="grid grid-hero">
+  <div class="hero">
+    <div class="hero-label">{% icon 'wallet' 'i-sm' %} School fees this year</div>
+    <div class="hero-value">{{ fee_balance|money:currency_symbol }}</div>
+    <div class="hero-of">balance of {{ total_fee|money:currency_symbol }} · {{ amount_paid|money:currency_symbol }} paid</div>
+    <div class="progress"><span style="width:{{ fee_pct }}%"></span></div>
+    <div class="hero-foot">{{ school.payment_instructions|truncatechars:110 }}
+      <a class="btn btn-gold btn-sm" href="{% url 'my_fees' %}">Fees & receipts</a></div>
+  </div>
+  {% include "partials/announcements.html" %}
+</section>
+{% include "partials/student_snapshot.html" %}
+{% endif %}
+{% endblock %}

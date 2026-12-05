@@ -2,81 +2,143 @@
 Fills the database with demo data so you can click around.
 Usage:  python manage.py seed
 Every demo account's password is: demo12345
+
+Demo staff get a verified Ghana Card record (no photos) so they can sign in straight away.
+Real staff verify their own card the first time they sign in.
 """
 import datetime
 import random
+
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from core.models import (User, Teacher, Student, Class, Subject, Enrollment, Attendance,
-                         Grade, FeeStructure, FeePayment, Timetable, AcademicSession)
+
+from core.models import (
+    User, Teacher, Student, Parent, Accountant, Class, Subject, Enrollment, Attendance, Grade,
+    FeeStructure, FeePayment, Timetable, AcademicSession, IdentityVerification, Announcement,
+    Assignment, Submission, Message, SchoolSettings,
+)
 
 PASSWORD = 'demo12345'
-FIRST = ['Chidi', 'Ngozi', 'Emeka', 'Aisha', 'Tunde', 'Fatima', 'Ifeanyi', 'Zainab', 'Segun', 'Amaka',
-         'Bola', 'Kelechi', 'Yemi', 'Halima', 'Obinna', 'Funke']
-LAST = ['Okafor', 'Adeyemi', 'Bello', 'Eze', 'Ibrahim', 'Okeke', 'Balogun', 'Nwosu']
+FIRST = ['Kwame', 'Ama', 'Kofi', 'Akosua', 'Yaw', 'Abena', 'Kwesi', 'Efua', 'Kojo', 'Adwoa',
+         'Fiifi', 'Esi', 'Nana', 'Afia', 'Kwabena', 'Akua']
+LAST = ['Mensah', 'Owusu', 'Boateng', 'Asante', 'Osei', 'Appiah', 'Darko', 'Agyeman']
 
 
 class Command(BaseCommand):
-    help = 'Create demo users, classes, subjects, attendance, grades and fees.'
+    help = 'Create demo users, classes, subjects, attendance, grades, fees, homework and messages.'
 
-    def make_user(self, username, role, first, last):
+    def make_user(self, username, role, first, last, **extra):
         user, created = User.objects.get_or_create(
-            username=username, defaults={'role': role, 'first_name': first, 'last_name': last})
+            username=username, defaults={'role': role, 'first_name': first, 'last_name': last,
+                                         'email': f'{username}@demo.scadmin', **extra})
         if created:
             user.set_password(PASSWORD)
             user.save()
         return user
 
+    def verify(self, user, n):
+        IdentityVerification.objects.get_or_create(user=user, defaults={
+            'card_number': f'GHA-{700000000 + n:09}-{n % 10}', 'consent_at': timezone.now(),
+            'status': IdentityVerification.VERIFIED, 'provider': 'demo',
+            'provider_note': 'Demo account, verified by the seed command.',
+        })
+
     def handle(self, *args, **options):
+        random.seed(7)
+        school = SchoolSettings.load()
+        if school.school_name == 'ScAdmin School':
+            school.school_name = 'Accra Hills Academy'
+            school.save()
         session, _ = AcademicSession.objects.get_or_create(
             name='2025/2026', defaults={'is_current': True, 'current_term': 'term1'})
 
-        admin = self.make_user('demo_admin', 'admin', 'School', 'Admin')
-        admin.is_staff = True
-        admin.save()
+        admin = self.make_user('demo_admin', 'admin', 'Esi', 'Agyeman', is_staff=True)
+        self.verify(admin, 1)
+
+        acc = self.make_user('bursar', 'accountant', 'Yaa', 'Frimpong')
+        Accountant.objects.get_or_create(user=acc, defaults={'employee_id': 'ACC001'})
+        self.verify(acc, 2)
 
         teachers = []
-        for i, (first, last) in enumerate([('Ada', 'Obi'), ('Musa', 'Garba'), ('Grace', 'Udo')], 1):
+        for i, (first, last) in enumerate([('Kofi', 'Mensah'), ('Akua', 'Darko'), ('Yaw', 'Ofori')], 1):
             u = self.make_user(f'teacher{i}', 'teacher', first, last)
             teachers.append(Teacher.objects.get_or_create(user=u, defaults={'employee_id': f'T{i:03}'})[0])
+            self.verify(u, 10 + i)
 
         classes = []
-        for i, name in enumerate(['JSS1A', 'JSS2A'], 0):
+        for i, name in enumerate(['JHS 1A', 'JHS 2A']):
             c, _ = Class.objects.get_or_create(name=name, defaults={'grade_level': i + 1, 'class_teacher': teachers[i]})
             classes.append(c)
-            FeeStructure.objects.get_or_create(class_name=c, term='term1', defaults={'amount': 45000 + i * 5000})
+            for t, amount in (('term1', 1800 + i * 200), ('term2', 1500 + i * 200)):
+                FeeStructure.objects.get_or_create(class_name=c, term=t, defaults={'amount': amount, 'description': 'Tuition and levies'})
 
         subjects = []
+        days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']
         for c in classes:
-            for j, (name, code) in enumerate([('Mathematics', 'MTH'), ('English', 'ENG'), ('Basic Science', 'BSC')]):
+            for j, (name, code) in enumerate([('Mathematics', 'MTH'), ('English Language', 'ENG'), ('Integrated Science', 'SCI')]):
                 s, _ = Subject.objects.get_or_create(code=f'{code}{c.grade_level}',
-                    defaults={'name': name, 'class_name': c, 'teacher': teachers[j]})
+                                                     defaults={'name': name, 'class_name': c, 'teacher': teachers[j]})
                 subjects.append(s)
-                for d, day in enumerate(['monday', 'wednesday', 'friday']):
-                    start = datetime.time(8 + j + (c.grade_level - 1) * 3 % 6, 0)
-                    end = datetime.time(start.hour, 45)
+                for day in days:
+                    start = datetime.time(8 + j * 2 + (c.grade_level - 1), 0)
                     Timetable.objects.get_or_create(class_name=c, day=day, start_time=start,
-                                                    defaults={'subject': s, 'end_time': end})
+                                                    defaults={'subject': s, 'end_time': datetime.time(start.hour, 50)})
 
         today = timezone.localdate()
+        students = []
         for n in range(16):
             first, last = FIRST[n], random.choice(LAST)
             u = self.make_user(f'student{n + 1}', 'student', first, last)
             st, _ = Student.objects.get_or_create(user=u, defaults={
                 'admission_number': f'ADM{n + 1:04}', 'guardian_name': f'Mr/Mrs {last}',
-                'guardian_phone': f'080{random.randint(10000000, 99999999)}'})
+                'guardian_phone': f'024{random.randint(1000000, 9999999)}'})
+            students.append(st)
             c = classes[n % 2]
             Enrollment.objects.get_or_create(student=st, class_name=c, session=session.name)
             for s in [s for s in subjects if s.class_name == c]:
                 Grade.objects.get_or_create(student=st, subject=s, term='term1',
-                                            defaults={'score': random.randint(40, 98)})
-                for back in range(5):
-                    Attendance.objects.get_or_create(student=st, subject=s, date=today - datetime.timedelta(days=back),
-                        defaults={'status': random.choices(['present', 'absent', 'late'], [8, 1, 1])[0]})
+                                            defaults={'score': random.randint(38, 98)})
+                for back in range(1, 10):
+                    day = today - datetime.timedelta(days=back)
+                    if day.weekday() < 5:
+                        Attendance.objects.get_or_create(student=st, subject=s, date=day, defaults={
+                            'status': random.choices(['present', 'absent', 'late'], [8, 1, 1])[0]})
             fee = FeeStructure.objects.get(class_name=c, term='term1')
             if not FeePayment.objects.filter(student=st).exists() and n % 3:
-                FeePayment.objects.create(student=st, fee_structure=fee,
+                FeePayment.objects.create(student=st, fee_structure=fee, recorded_by=acc,
+                                          method=random.choice(['cash', 'momo', 'bank']),
                                           amount_paid=fee.amount if n % 2 else fee.amount / 2)
 
+        # Two parent accounts: one verified, one not (Ghana Card is optional for parents)
+        p1 = self.make_user('parent1', 'parent', 'Adjoa', students[0].user.last_name, phone_number='0244000001')
+        parent1, _ = Parent.objects.get_or_create(user=p1, defaults={'relationship': 'Mother'})
+        parent1.children.add(students[0], students[2])
+        self.verify(p1, 51)
+        p2 = self.make_user('parent2', 'parent', 'Kweku', students[1].user.last_name, phone_number='0244000002')
+        parent2, _ = Parent.objects.get_or_create(user=p2, defaults={'relationship': 'Father'})
+        parent2.children.add(students[1])
+
+        if not Announcement.objects.exists():
+            Announcement.objects.create(title='PTA meeting on Saturday', audience='parents', pinned=True, author=admin,
+                                        body='Parents are invited to the PTA meeting this Saturday at 9:00 in the main hall.')
+            Announcement.objects.create(title='Mid-term exams start next week', audience='all', author=admin,
+                                        body='Exams run Monday to Thursday. Timetables are on the notice board.')
+            Announcement.objects.create(title='Staff briefing', audience='staff', author=admin,
+                                        body='Short staff briefing on Friday at 14:00 in the staff room.')
+
+        if not Assignment.objects.exists():
+            for s in subjects[:2] + subjects[3:5]:
+                a = Assignment.objects.create(subject=s, title=f'{s.name}: practice set', created_by=s.teacher.user,
+                                              instructions='Answer all questions in your exercise book. Show your working.',
+                                              due_date=today + datetime.timedelta(days=3), max_score=20)
+                for st in [st for st in students if st.current_class == s.class_name][:3]:
+                    Submission.objects.create(assignment=a, student=st, text='My answers are attached in class.')
+
+        if not Message.objects.exists():
+            Message.objects.create(sender=p1, recipient=teachers[0].user, subject=f'About {students[0].user.first_name}',
+                                   body='Good afternoon. How is my child doing in Mathematics this term?')
+            Message.objects.create(sender=admin, recipient=teachers[0].user, subject='Report cards',
+                                   body='Please finish entering term 1 grades by Friday.')
+
         self.stdout.write(self.style.SUCCESS(
-            f'Demo data ready. Log in as demo_admin, teacher1 or student1 (password: {PASSWORD}).'))
+            f'Demo data ready. Sign in as demo_admin, bursar, teacher1, parent1 or student1 (password: {PASSWORD}).'))

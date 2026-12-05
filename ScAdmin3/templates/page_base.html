@@ -1,29 +1,80 @@
 {% extends "base.html" %}
+{% load scadmin %}
 {% block body %}
-<div class="dashboard-layout">
-
-  {% if request.user.role == 'admin' %}{% include "sidebar_admin.html" %}
-  {% elif request.user.role == 'teacher' %}{% include "sidebar_teacher.html" %}
-  {% else %}{% include "sidebar_student.html" %}{% endif %}
-
-  <main class="main-content">
-    <header class="top-bar">
-      <div>
-        <h1 class="page-title">{% block page_title %}{% endblock %}</h1>
-        <p class="page-subtitle">{% block page_subtitle %}{% endblock %}</p>
+<div class="app">
+  <aside class="sidebar" aria-label="Main navigation">
+    <a href="{% url 'login' %}" class="brand">
+      <span class="crest">{{ school.school_name|first|default:"S" }}</span>
+      <span><span class="brand-name">ScAdmin</span><br><span class="brand-sub">{{ school.school_name }}</span></span>
+    </a>
+    {% for group, links in nav_groups %}
+    <div class="nav-group">
+      <div class="nav-label">{{ group }}</div>
+      {% for label, url, ico, names in links %}
+        <a href="{{ url }}" class="nav-link {% if nav_current in names %}active{% endif %}">
+          {% icon ico %} {{ label }}
+          {% if label == 'Messages' and unread_count %}<span class="nav-count">{{ unread_count }}</span>{% endif %}
+          {% if label == 'Identity checks' and pending_reviews %}<span class="nav-count">{{ pending_reviews }}</span>{% endif %}
+        </a>
+      {% endfor %}
+    </div>
+    {% endfor %}
+    <div class="sidebar-foot">
+      <div class="me-card">
+        <a href="{% url 'profile' %}" class="avatar sm gold">{% if request.user.profile_pic %}<img src="{{ request.user.profile_pic.url }}" alt="">{% else %}{{ request.user.initials }}{% endif %}</a>
+        <a href="{% url 'profile' %}" style="color:#fff;min-width:0">
+          <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ request.user.display_name }}{% if request.user.id_verified %} <span class="verified">{% icon 'verified' 'i-sm' %}</span>{% endif %}</div>
+          <div class="muted">{{ request.user.get_role_display }}</div>
+        </a>
+        <form method="post" action="{% url 'logout' %}">{% csrf_token %}
+          <button class="icon-btn" title="Sign out" aria-label="Sign out">{% icon 'logout' %}</button>
+        </form>
       </div>
-      <div class="top-bar-right">
-        {% block top_actions %}{% endblock %}
-        <div class="date-chip">📅 {% now "l, N j, Y" %}</div>
-        <div class="avatar {{ request.user.role }}">{{ request.user.username|first|upper }}</div>
+    </div>
+  </aside>
+  <div class="scrim"></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" data-drawer-toggle aria-label="Open menu">{% icon 'menu' 'i-lg' %}</button>
+      <a href="{% url 'login' %}" class="mobile-brand"><span class="crest">{{ school.school_name|first|default:"S" }}</span><span class="brand-name">ScAdmin</span></a>
+      {% if request.user.role == 'admin' or request.user.role == 'accountant' %}
+      <form class="search" method="get" action="{% url 'record_list' 'students' %}" role="search">
+        {% icon 'search' %}<input type="search" name="q" placeholder="Search students by name or admission number…" aria-label="Search students">
+      </form>
+      {% endif %}
+      <div class="topbar-right">
+        <span class="pill hide-sm"><span class="dot"></span>{% now "D j M" %}</span>
+        <a href="{% url 'profile' %}" class="pill hide-sm" title="Change currency in your profile">{{ currency_symbol|default:"GH₵" }}</a>
+        <a href="{% url 'inbox' %}" class="icon-btn bell" aria-label="Messages">{% icon 'bell' %}{% if unread_count %}<span class="badge-dot"></span>{% endif %}</a>
+        <a href="{% url 'profile' %}" class="avatar">{% if request.user.profile_pic %}<img src="{{ request.user.profile_pic.url }}" alt="">{% else %}{{ request.user.initials }}{% endif %}</a>
       </div>
     </header>
 
-    {% for message in messages %}
-      <div class="alert-banner {{ message.tags }}">{{ message }}</div>
-    {% endfor %}
+    <main class="content">
+      {% block page_head %}
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">{% block page_title %}{% endblock %}</h1>
+          <div class="page-sub">{% block page_subtitle %}{% endblock %}</div>
+        </div>
+        <div class="page-actions">{% block top_actions %}{% endblock %}</div>
+      </div>
+      {% endblock %}
 
-    {% block content %}{% endblock %}
-  </main>
+      {% for message in messages %}
+        <div class="alert {{ message.tags }}" role="status">{{ message }}</div>
+      {% endfor %}
+
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <nav class="tabbar" aria-label="Quick navigation">
+    {% for label, url, ico, names in bottom_nav %}
+      <a href="{{ url }}" class="{% if nav_current in names %}active{% endif %}">{% icon ico %}{{ label|truncatechars:12 }}</a>
+    {% endfor %}
+    <button type="button" data-drawer-toggle>{% icon 'more' %}More</button>
+  </nav>
 </div>
 {% endblock %}

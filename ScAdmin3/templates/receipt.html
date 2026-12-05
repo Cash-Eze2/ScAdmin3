@@ -1,27 +1,32 @@
-{% extends "base.html" %}
-{% load static %}
+{% extends "page_base.html" %}
+{% load scadmin %}
 {% block title %}Receipt {{ payment.receipt_number }}{% endblock %}
-{% block body %}
-<div class="print-page">
-  <div class="print-actions no-print">
-    <a href="javascript:history.back()" class="btn-secondary-sc">← Back</a>
-    <button onclick="window.print()" class="btn-primary-sc">🖨 Print</button>
+{% block page_head %}{% endblock %}
+{% block content %}
+<div class="doc">
+  <div class="page-actions no-print mb" style="justify-content:flex-end">
+    <button class="btn btn-light" onclick="history.back()">{% icon 'back' %} Back</button>
+    <button class="btn btn-primary" onclick="window.print()">{% icon 'printer' %} Print receipt</button>
   </div>
-  <div class="print-sheet">
-    <div class="print-head">
-      <img src="{% static 'images/Print_Transparent.webp' %}" alt="" height="56">
-      <div><h2>{{ school_name }}</h2><p>Official fee receipt</p></div>
+  <div class="card">
+    <div class="doc-head">
+      <span class="crest">{{ school.school_name|first }}</span>
+      <div><div class="card-title" style="font-size:20px">{{ school.school_name }}</div><div class="muted small">Official payment receipt</div></div>
+      <span class="badge green" style="margin-left:auto">Paid</span>
     </div>
-    <table class="print-table">
-      <tr><th>Receipt no.</th><td>{{ payment.receipt_number }}</td></tr>
-      <tr><th>Date</th><td>{{ payment.date|date:"F j, Y" }}</td></tr>
-      <tr><th>Student</th><td>{{ payment.student.user.get_full_name|default:payment.student.user.username }}</td></tr>
-      <tr><th>Admission no.</th><td>{{ payment.student.admission_number }}</td></tr>
-      <tr><th>Class</th><td>{{ payment.fee_structure.class_name }}</td></tr>
-      <tr><th>For</th><td>{{ payment.fee_structure.get_term_display }} fees{% if payment.fee_structure.description %} — {{ payment.fee_structure.description }}{% endif %}</td></tr>
-      <tr class="total"><th>Amount paid</th><td>₦{{ payment.amount_paid }}</td></tr>
-    </table>
-    <p class="print-foot">Signature: ______________________</p>
+    <div class="muted small">Amount received</div>
+    <div class="big-amount">{{ payment.amount_paid|money:currency_symbol }}</div>
+    <div class="kv mt">
+      <div><span>Receipt number</span><strong>{{ payment.receipt_number }}</strong></div>
+      <div><span>Date</span><strong>{{ payment.date|date:"j F Y" }}</strong></div>
+      <div><span>Student</span><strong>{{ payment.student.user.display_name }}</strong></div>
+      <div><span>Admission No.</span><strong>{{ payment.student.admission_number }}</strong></div>
+      <div><span>For</span><strong>{{ payment.fee_structure.class_name }} · {{ payment.fee_structure.get_term_display }}</strong></div>
+      <div><span>Method</span><strong>{{ payment.get_method_display }}{% if payment.reference %} · {{ payment.reference }}{% endif %}</strong></div>
+      <div><span>Balance after this payment</span><strong>{{ balance|money:currency_symbol }}</strong></div>
+      <div><span>Recorded by</span><strong>{{ payment.recorded_by.display_name|default:"School office" }}</strong></div>
+    </div>
+    <p class="small faint mt">Keep this receipt for your records. Questions? Contact the school bursar.</p>
   </div>
 </div>
 {% endblock %}

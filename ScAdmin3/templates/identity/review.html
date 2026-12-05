@@ -1,0 +1,43 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Review · {{ v.user.display_name }}{% endblock %}
+{% block page_title %}{{ v.user.display_name }}{% endblock %}
+{% block page_subtitle %}{{ v.user.get_role_display }} · {{ v.masked_number }} · {{ v.get_status_display }}{% endblock %}
+{% block top_actions %}<a href="{% url 'identity_queue' %}" class="btn btn-light">{% icon 'back' %} Queue</a>{% endblock %}
+{% block content %}
+<section class="grid grid-wide">
+  <div class="card">
+    <div class="card-title">Photos</div>
+    <p class="small muted">Compare the selfie with the card photo, and the name on the card with the account name.</p>
+    <div class="id-photos">
+      {% if v.card_front %}<figure><img src="{% url 'identity_image' v.pk 'card_front' %}" alt="Front of card"><figcaption>Front</figcaption></figure>{% endif %}
+      {% if v.card_back %}<figure><img src="{% url 'identity_image' v.pk 'card_back' %}" alt="Back of card"><figcaption>Back</figcaption></figure>{% endif %}
+      {% if v.selfie %}<figure><img src="{% url 'identity_image' v.pk 'selfie' %}" alt="Selfie"><figcaption>Selfie</figcaption></figure>{% endif %}
+    </div>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <div class="card-title">Details</div>
+      <div class="kv">
+        <div><span>Account name</span><strong>{{ v.user.get_full_name|default:v.user.username }}</strong></div>
+        <div><span>Card number</span><strong>{{ v.card_number }}</strong></div>
+        <div><span>Date of birth</span><strong>{{ v.date_of_birth|date:"j M Y"|default:"—" }}</strong></div>
+        <div><span>Checked by</span><strong>{{ v.provider|capfirst|default:"—" }}</strong></div>
+      </div>
+      {% if v.provider_note %}<div class="alert info mt">{{ v.provider_note }}</div>{% endif %}
+      {% if v.checks %}<div class="mt">{% for k, ok in v.checks.items %}<span class="badge {% if ok %}green{% else %}red{% endif %}">{% if ok %}✓{% else %}✕{% endif %} {{ k|keylabel }}</span> {% endfor %}</div>{% endif %}
+      {% if v.reviewed_by %}<p class="small faint mt">Last decided by {{ v.reviewed_by.display_name }} on {{ v.reviewed_at|date:"j M Y, H:i" }}</p>{% endif %}
+    </div>
+    <div class="card">
+      <div class="card-title">Decision</div>
+      <form method="post" class="mb">{% csrf_token %}<input type="hidden" name="action" value="approve">
+        <button class="btn btn-primary btn-block">{% icon 'verified' %} Approve, it's them</button></form>
+      <form method="post">{% csrf_token %}<input type="hidden" name="action" value="reject">
+        {% include "partials/form_fields.html" with form=reject_form %}
+        <button class="btn btn-danger btn-block mt">Ask them to resubmit</button></form>
+      <form method="post" class="mt">{% csrf_token %}<input type="hidden" name="action" value="recheck">
+        <button class="btn btn-ghost btn-block">Run the automatic check again</button></form>
+    </div>
+  </div>
+</section>
+{% endblock %}

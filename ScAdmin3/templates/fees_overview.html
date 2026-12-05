@@ -1,0 +1,64 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Fees{% endblock %}
+{% block page_title %}Fees{% endblock %}
+{% block page_subtitle %}All fee collection at a glance{% endblock %}
+{% block top_actions %}
+  <a href="{% url 'reports' %}?filter=owing" class="btn btn-light">{% icon 'chart' %} Who owes</a>
+  <a href="{% url 'record_create' 'payments' %}" class="btn btn-primary">{% icon 'plus' %} Record payment</a>
+{% endblock %}
+{% block content %}
+<section class="grid grid-3">
+  <div class="hero">
+    <div class="hero-label">{% icon 'wallet' 'i-sm' %} Collected</div>
+    <div class="hero-value">{{ fees.collected|money:currency_symbol }}</div>
+    <div class="hero-of">{{ fees.pct }}% of {{ fees.expected|money:currency_symbol }}</div>
+    <div class="progress"><span style="width:{{ fees.pct }}%"></span></div>
+  </div>
+  <div class="card stat">
+    <div class="stat-label"><span class="stat-icon">{% icon 'clock' 'i-sm' %}</span>Outstanding</div>
+    <div class="stat-value">{{ fees.outstanding|money:currency_symbol }}</div>
+    <div class="stat-note">still to collect</div>
+  </div>
+  <a class="card stat" href="{% url 'reports' %}?filter=owing">
+    <div class="stat-label"><span class="stat-icon">{% icon 'alert' 'i-sm' %}</span>Students owing</div>
+    <div class="stat-value">{{ fees.owing_count }}</div>
+    <div class="stat-note warn">see the list</div>
+  </a>
+</section>
+<section class="grid grid-wide mt">
+  <div class="card flush">
+    <div class="card-head"><span class="card-title">Recent payments</span><a class="link small" href="{% url 'record_list' 'payments' %}">All payments</a></div>
+    <div class="table-wrap"><table class="table stack-sm">
+      <thead><tr><th>Receipt</th><th>Student</th><th class="right">Amount</th><th>Method</th><th>Date</th><th></th></tr></thead>
+      <tbody>
+      {% for p in payments %}
+        <tr>
+          <td class="nowrap"><strong>{{ p.receipt_number }}</strong></td>
+          <td data-label="Student">{{ p.student.user.display_name }} <span class="faint">· {{ p.fee_structure.class_name }}</span></td>
+          <td data-label="Amount" class="right nowrap">{{ p.amount_paid|money:currency_symbol }}</td>
+          <td data-label="Method"><span class="badge muted">{{ p.get_method_display }}</span></td>
+          <td data-label="Date">{{ p.date|date:"j M" }}</td>
+          <td class="actions"><a class="link small" href="{% url 'receipt' p.pk %}">Receipt</a></td>
+        </tr>
+      {% empty %}<tr><td colspan="6" class="empty">{% icon 'wallet' %}No payments recorded yet.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <div class="card-head"><span class="card-title">Collection by class</span></div>
+      {% for c in by_class %}
+        <div class="hbar"><span class="small">{{ c.label }}</span><div class="track"><span class="{% if c.pct < 60 %}low{% endif %}" style="width:{{ c.pct }}%"></span></div><span class="val">{{ c.pct }}%</span></div>
+      {% empty %}<p class="muted">Set fee structures and enroll students to see this.</p>{% endfor %}
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">Shortcuts</span></div>
+      <div class="quick">
+        <a href="{% url 'record_list' 'fee-structures' %}">{% icon 'clip' 'i-sm' %} Fee structures</a>
+        <a href="{% url 'reports' %}?export=csv">{% icon 'download' 'i-sm' %} Balances CSV</a>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

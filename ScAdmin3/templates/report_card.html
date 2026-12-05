@@ -1,40 +1,40 @@
-{% extends "base.html" %}
-{% load static %}
-{% block title %}Report card — {{ student.user.get_full_name }}{% endblock %}
-{% block body %}
-<div class="print-page">
-  <div class="print-actions no-print">
-    <a href="javascript:history.back()" class="btn-secondary-sc">← Back</a>
-    <form method="get" style="display:inline">
-      <select name="term" class="form-select" onchange="this.form.submit()" style="width:auto;display:inline-block">
-        {% for value, label in terms %}<option value="{{ value }}" {% if value == term %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-    </form>
-    <button onclick="window.print()" class="btn-primary-sc">🖨 Print</button>
-  </div>
-  <div class="print-sheet">
-    <div class="print-head">
-      <img src="{% static 'images/Print_Transparent.webp' %}" alt="" height="56">
-      <div><h2>Report Card</h2><p>{{ term_label }}{% if session %} · {{ session.name }}{% endif %}</p></div>
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Report card · {{ student.user.display_name }}{% endblock %}
+{% block page_head %}{% endblock %}
+{% block content %}
+<div class="doc">
+  <form method="get" class="page-actions no-print mb" style="justify-content:flex-end">
+    <select name="term" class="form-select" data-autosubmit style="max-width:180px" aria-label="Term">
+      {% for value, label in terms %}<option value="{{ value }}" {% if value == term %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <button type="button" class="btn btn-primary" onclick="window.print()">{% icon 'printer' %} Print</button>
+  </form>
+  <div class="card">
+    <div class="doc-head">
+      <span class="crest">{{ school.school_name|first }}</span>
+      <div><div class="card-title" style="font-size:20px">{{ school.school_name }}</div>
+        <div class="muted small">Report card · {{ term_label }}{% if session %} · {{ session.name }}{% endif %}</div></div>
     </div>
-    <table class="print-table">
-      <tr><th>Student</th><td>{{ student.user.get_full_name|default:student.user.username }}</td></tr>
-      <tr><th>Admission no.</th><td>{{ student.admission_number }}</td></tr>
-      <tr><th>Class</th><td>{{ enrollment.class_name|default:"—" }}</td></tr>
-      <tr><th>Attendance</th><td>{% if attendance is not None %}{{ attendance }}%{% else %}—{% endif %}</td></tr>
+    <div class="kv">
+      <div><span>Student</span><strong>{{ student.user.display_name }}</strong></div>
+      <div><span>Admission No.</span><strong>{{ student.admission_number }}</strong></div>
+      <div><span>Class</span><strong>{{ enrollment.class_name|default:"—" }}</strong></div>
+      <div><span>Attendance</span><strong>{% if attendance is not None %}{{ attendance }}%{% else %}—{% endif %}</strong></div>
+      <div><span>Average</span><strong>{% if average is not None %}{{ average }}%{% else %}—{% endif %}</strong></div>
+      <div><span>Position in class</span><strong>{% if position %}{{ position }} of {{ class_size }}{% else %}—{% endif %}</strong></div>
+    </div>
+    <table class="table mt">
+      <thead><tr><th>Subject</th><th>Score</th><th>Grade</th><th>Class avg.</th><th>Remarks</th></tr></thead>
+      <tbody>{% for g, avg in rows %}
+        <tr><td><strong>{{ g.subject.name }}</strong></td><td>{{ g.score|floatformat:1 }}</td>
+          <td><span class="badge {{ g.grade_letter|grade_class }}">{{ g.grade_letter }}</span></td><td>{{ avg }}</td><td>{{ g.remarks|default:"—" }}</td></tr>
+      {% empty %}<tr><td colspan="5" class="empty">No grades for {{ term_label }} yet.</td></tr>{% endfor %}</tbody>
     </table>
-    <table class="data-table" style="margin-top:1.5rem">
-      <thead><tr><th>Subject</th><th>Score</th><th>Grade</th><th>Class average</th><th>Remarks</th></tr></thead>
-      <tbody>
-        {% for g, class_avg in rows %}
-        <tr><td>{{ g.subject.name }}</td><td>{{ g.score }}</td><td><strong>{{ g.grade_letter }}</strong></td><td>{{ class_avg }}</td><td>{{ g.remarks|default:"" }}</td></tr>
-        {% empty %}
-        <tr><td colspan="5" class="empty-row">No grades for {{ term_label }} yet.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    {% if average is not None %}<p class="print-total">Overall average: <strong>{{ average }}</strong></p>{% endif %}
-    <p class="print-foot">Class teacher: ______________________ &nbsp;&nbsp; Head teacher: ______________________</p>
+    <div class="grid grid-2 mt" style="gap:40px">
+      <div><div style="border-top:1px solid var(--line);padding-top:6px" class="small muted">Class teacher's signature</div></div>
+      <div><div style="border-top:1px solid var(--line);padding-top:6px" class="small muted">Head teacher's signature</div></div>
+    </div>
   </div>
 </div>
 {% endblock %}

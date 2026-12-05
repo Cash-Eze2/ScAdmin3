@@ -1,154 +1,99 @@
-{% extends "base.html" %}
-{% load static %}
-{% block title %}Admin Dashboard — ScAdmin{% endblock %}
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Dashboard{% endblock %}
+{% block page_title %}{{ greeting }}, {{ request.user.first_name|default:request.user.username }}{% endblock %}
+{% block page_subtitle %}{% now "l, j F" %}{% if session %} · {{ session.name }} · {{ session.get_current_term_display }}{% endif %}{% if attention %} · {{ attention|length }} thing{{ attention|length|pluralize }} need{{ attention|length|pluralize:"s," }} you{% endif %}{% endblock %}
+{% block top_actions %}
+  <a href="{% url 'record_create' 'payments' %}" class="btn btn-light">{% icon 'wallet' %} Record payment</a>
+  <a href="{% url 'record_create' 'students' %}" class="btn btn-primary">{% icon 'plus' %} Add student</a>
+{% endblock %}
+{% block content %}
+<section class="grid grid-hero">
+  <div class="hero">
+    <div class="hero-label">{% icon 'wallet' 'i-sm' %} Fees collected</div>
+    <div class="hero-value">{{ fees.collected|money:currency_symbol }}</div>
+    <div class="hero-of">of {{ fees.expected|money:currency_symbol }} expected</div>
+    <div class="progress"><span style="width:{{ fees.pct }}%"></span></div>
+    <div class="hero-foot"><strong style="color:#fff">{{ fees.pct }}%</strong> · {{ fees.outstanding|money:currency_symbol }} outstanding · {{ fees.owing_count }} student{{ fees.owing_count|pluralize }}
+      <a class="btn btn-gold btn-sm" href="{% url 'fees_overview' %}">Open fees</a></div>
+  </div>
+  <div class="grid grid-3">
+    <div class="card stat">
+      <div class="stat-label"><span class="stat-icon">{% icon 'users' 'i-sm' %}</span>Students</div>
+      <div class="stat-value">{{ total_students }}</div>
+      <div class="stat-note up">+{{ new_this_term }} in the last 90 days</div>
+    </div>
+    <div class="card stat">
+      <div class="stat-label"><span class="stat-icon">{% icon 'teacher' 'i-sm' %}</span>Teachers</div>
+      <div class="stat-value">{{ total_teachers }}</div>
+      <div class="stat-note">{{ total_classes }} class{{ total_classes|pluralize:"es" }}</div>
+    </div>
+    <div class="card stat">
+      <div class="stat-label"><span class="stat-icon">{% icon 'check' 'i-sm' %}</span>Attendance today</div>
+      <div class="stat-value">{% if present_pct is not None %}{{ present_pct }}%{% else %}—{% endif %}</div>
+      <div class="stat-note">{% if present_pct is None %}Not taken yet today{% else %}present{% endif %}</div>
+    </div>
+  </div>
+</section>
 
-{% block body %}
-<div class="dashboard-layout">
-
-  <!-- SIDEBAR -->
-  {% include "sidebar_admin.html" %}
-
-  <!-- MAIN CONTENT -->
-  <main class="main-content">
-
-    <!-- TOP BAR -->
-    <header class="top-bar">
-      <div>
-        <h1 class="page-title">Dashboard</h1>
-        <p class="page-subtitle">Welcome, <strong>{{ request.user.get_full_name|default:request.user.username }}</strong></p>
+<section class="grid grid-wide mt">
+  <div class="card">
+    <div class="card-head"><span class="card-title">Attendance this week</span><span class="small muted" style="margin-left:auto">% present</span></div>
+    <div class="bars">
+      {% for b in week %}
+      <div class="bar-col">
+        <span class="bar-val">{% if b.pct is not None %}{{ b.pct }}%{% else %}–{% endif %}</span>
+        <div class="bar {% if forloop.last %}today{% elif b.pct is not None %}on{% endif %}" style="height:{{ b.height }}%"></div>
+        <span class="bar-label">{{ b.label }}</span>
       </div>
-      <div class="top-bar-right">
-        <div class="date-chip">📅 {% now "l, N j, Y" %}</div>
-        <div class="avatar">{{ request.user.username|first|upper }}</div>
-      </div>
-    </header>
-
-    <!-- MESSAGES -->
-    {% if messages %}
-      {% for message in messages %}
-        <div class="alert-banner {{ message.tags }}">{{ message }}</div>
       {% endfor %}
-    {% endif %}
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-head"><span class="card-title">Needs attention</span></div>
+    <ul class="list">
+      {% for ico, text, url, flt in attention %}
+        <li><span class="attn-icon {% if ico == 'lock' or ico == 'alert' %}red{% endif %}">{% icon ico 'i-sm' %}</span>
+          <div class="grow title" style="font-weight:500">{{ text }}</div>
+          <a class="icon-btn" href="{% url url %}{% if flt %}?filter={{ flt }}{% endif %}" aria-label="Open">{% icon 'arrow' 'i-sm' %}</a></li>
+      {% empty %}
+        <li class="muted">{% icon 'check' 'i-sm' %} All clear. Nothing needs you right now.</li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
 
-    <!-- STAT CARDS -->
-    <section class="stats-grid">
-      <div class="stat-card blue">
-        <div class="stat-icon">👨‍🎓</div>
-        <div class="stat-number">{{ total_students|default:"0" }}</div>
-        <div class="stat-label">Total Students</div>
+<section class="grid grid-wide mt">
+  <div class="card flush">
+    <div class="card-head"><span class="card-title">Recent payments</span><a class="link small" href="{% url 'record_list' 'payments' %}">View all</a></div>
+    <div class="table-wrap"><table class="table stack-sm">
+      <thead><tr><th>Student</th><th>Class</th><th class="right">Amount</th><th>Date</th><th></th></tr></thead>
+      <tbody>
+      {% for p in recent_payments %}
+        <tr>
+          <td><div class="person"><span class="avatar sm">{{ p.student.user.initials }}</span>{{ p.student.user.display_name }}</div></td>
+          <td data-label="Class">{{ p.fee_structure.class_name }}</td>
+          <td data-label="Amount" class="right nowrap">{{ p.amount_paid|money:currency_symbol }}</td>
+          <td data-label="Date">{{ p.date|date:"j M" }}</td>
+          <td class="actions"><a class="link small" href="{% url 'receipt' p.pk %}">Receipt</a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="5" class="empty">{% icon 'wallet' %}No payments recorded yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <div class="card-head"><span class="card-title">Quick actions</span></div>
+      <div class="quick">
+        <a href="{% url 'record_create' 'students' %}">{% icon 'plus' 'i-sm' %} Add student</a>
+        <a href="{% url 'subjects_overview' %}">{% icon 'check' 'i-sm' %} Take attendance</a>
+        <a href="{% url 'record_create' 'payments' %}">{% icon 'wallet' 'i-sm' %} Record payment</a>
+        <a href="{% url 'announcement_new' %}">{% icon 'megaphone' 'i-sm' %} Announce</a>
       </div>
-      <div class="stat-card green">
-        <div class="stat-icon">👩‍🏫</div>
-        <div class="stat-number">{{ total_teachers|default:"0" }}</div>
-        <div class="stat-label">Total Teachers</div>
-      </div>
-      <div class="stat-card orange">
-        <div class="stat-icon">🏛️</div>
-        <div class="stat-number">{{ total_classes|default:"0" }}</div>
-        <div class="stat-label">Classes</div>
-      </div>
-      <div class="stat-card red">
-        <div class="stat-icon">💳</div>
-        <div class="stat-number">{{ pending_fees|default:"0" }}</div>
-        <div class="stat-label">Pending Fees</div>
-      </div>
-    </section>
-
-    <!-- QUICK ACTIONS + RECENT STUDENTS -->
-    <section class="two-col">
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">⚡ Quick Actions</span>
-        </div>
-        <div class="quick-actions">
-          <a href="{% url 'record_create' 'students' %}" class="action-btn admin">➕ Add Student</a>
-          <a href="{% url 'record_create' 'teachers' %}" class="action-btn admin">➕ Add Teacher</a>
-          <a href="{% url 'subjects_overview' %}" class="action-btn admin">📝 Attendance</a>
-          <a href="{% url 'subjects_overview' %}" class="action-btn admin">📊 Grades</a>
-          <a href="{% url 'record_create' 'payments' %}" class="action-btn admin">💳 Payment</a>
-          <a href="{% url 'reports' %}" class="action-btn admin">📋 Report</a>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">🕐 Recent Students</span>
-          <a href="{% url 'record_list' 'students' %}" class="panel-link admin">View all →</a>
-        </div>
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Admission No.</th>
-              <th>Class</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for student in recent_students %}
-            <tr>
-              <td>{{ student.user.get_full_name }}</td>
-              <td>{{ student.admission_number }}</td>
-              <td>{{ student.enrollment_set.first.class_name }}</td>
-              <td><span class="badge badge-green">Active</span></td>
-            </tr>
-            {% empty %}
-            <tr>
-              <td colspan="4" class="empty-row">No students yet.</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-
-    </section>
-
-    <!-- ATTENDANCE + FEES -->
-    <section class="two-col">
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">✅ Today's Attendance</span>
-        </div>
-        <div class="att-row">
-          <span class="att-label">Present</span>
-          <div class="att-bar-wrap"><div class="att-bar green" style="width:{{ present_pct }}%"></div></div>
-          <span class="att-pct">{{ present_pct }}%</span>
-        </div>
-        <div class="att-row">
-          <span class="att-label">Absent</span>
-          <div class="att-bar-wrap"><div class="att-bar red" style="width:{{ absent_pct }}%"></div></div>
-          <span class="att-pct">{{ absent_pct }}%</span>
-        </div>
-        <div class="att-row">
-          <span class="att-label">Late</span>
-          <div class="att-bar-wrap"><div class="att-bar orange" style="width:{{ late_pct }}%"></div></div>
-          <span class="att-pct">{{ late_pct }}%</span>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">💳 Fee Summary</span>
-        </div>
-        <div class="fee-row">
-          <span class="fee-label">Expected</span>
-          <span class="fee-value">₦{{ total_fees_expected|default:"0.00" }}</span>
-        </div>
-        <div class="fee-divider"></div>
-        <div class="fee-row">
-          <span class="fee-label">Collected</span>
-          <span class="fee-value green-text">₦{{ total_fees_collected|default:"0.00" }}</span>
-        </div>
-        <div class="fee-row">
-          <span class="fee-label">Outstanding</span>
-          <span class="fee-value red-text">₦{{ total_fees_outstanding|default:"0.00" }}</span>
-        </div>
-      </div>
-
-    </section>
-
-  </main>
-</div>
+    </div>
+    {% include "partials/announcements.html" %}
+  </div>
+</section>
 {% endblock %}

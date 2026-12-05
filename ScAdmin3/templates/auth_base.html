@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% load scadmin %}
+{% block body %}
+<div class="auth">
+  <section class="auth-art">
+    <div class="brand">
+      <span class="crest">{{ school.school_name|first|default:"S" }}</span>
+      <span><span class="brand-name">ScAdmin</span><br><span class="brand-sub">{{ school.school_name }}</span></span>
+    </div>
+    <h2 class="auth-claim">{% block claim %}{{ school.school_motto|default:"Every learner, accounted for." }}{% endblock %}</h2>
+    <div class="auth-trust">
+      <span>{% icon 'shield' 'i-sm' %} Ghana Card verified staff</span>
+      <span>{% icon 'lock' 'i-sm' %} 2-step sign-in</span>
+      <span>{% icon 'clock' 'i-sm' %} Every change logged</span>
+    </div>
+  </section>
+  <section class="auth-form">
+    <div class="auth-card">
+      {% for message in messages %}<div class="alert {{ message.tags }}" role="alert">{{ message }}</div>{% endfor %}
+      {% block card %}{% endblock %}
+    </div>
+  </section>
+</div>
+{% endblock %}

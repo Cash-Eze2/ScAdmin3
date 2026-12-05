@@ -1,133 +1,66 @@
-{% extends "base.html" %}
-{% load static %}
-{% block title %}Teacher Dashboard — ScAdmin{% endblock %}
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Today{% endblock %}
+{% block page_title %}{{ greeting }}, {{ request.user.first_name|default:request.user.username }}{% endblock %}
+{% block page_subtitle %}{% now "l, j F" %} · {% if lessons %}You teach {{ lessons|length }} lesson{{ lessons|length|pluralize }} today{% else %}No lessons on your timetable today{% endif %}{% endblock %}
+{% block top_actions %}
+  <a href="{% url 'message_new' %}" class="btn btn-light">{% icon 'mail' %} Message parents</a>
+  <a href="{% url 'assignment_new' %}" class="btn btn-primary">{% icon 'plus' %} New assignment</a>
+{% endblock %}
+{% block content %}
+{% if not teacher %}<div class="alert warning">Your teacher profile isn't set up yet. Ask the school admin to add you under Teachers.</div>{% endif %}
 
-{% block body %}
-<div class="dashboard-layout">
-
-  <!-- SIDEBAR -->
-  {% include "sidebar_teacher.html" %}
-
-  <!-- MAIN CONTENT -->
-  <main class="main-content">
-
-    <!-- TOP BAR -->
-    <header class="top-bar">
-      <div>
-        <h1 class="page-title">Good morning 👋</h1>
-        <p class="page-subtitle"><strong>{{ request.user.get_full_name|default:request.user.username }}</strong></p>
-      </div>
-      <div class="top-bar-right">
-        <div class="date-chip">📅 {% now "l, N j, Y" %}</div>
-        <div class="avatar">{{ request.user.username|first|upper }}</div>
-      </div>
-    </header>
-
-    <!-- MESSAGES -->
-    {% if messages %}
-      {% for message in messages %}
-        <div class="alert-banner {{ message.tags }}">{{ message }}</div>
-      {% endfor %}
-    {% endif %}
-
-    <!-- STAT CARDS -->
-    <section class="stats-grid">
-      <div class="stat-card blue">
-        <div class="stat-icon">👨‍🎓</div>
-        <div class="stat-number">{{ my_students|default:"0" }}</div>
-        <div class="stat-label">My Students</div>
-      </div>
-      <div class="stat-card green">
-        <div class="stat-icon">📚</div>
-        <div class="stat-number">{{ my_subjects|default:"0" }}</div>
-        <div class="stat-label">Subjects I Teach</div>
-      </div>
-      <div class="stat-card orange">
-        <div class="stat-icon">✅</div>
-        <div class="stat-number">{{ today_attendance|default:"0" }}</div>
-        <div class="stat-label">Present Today</div>
-      </div>
-      <div class="stat-card purple">
-        <div class="stat-icon">📋</div>
-        <div class="stat-number">{{ pending_grades|default:"0" }}</div>
-        <div class="stat-label">Grades Pending</div>
-      </div>
-    </section>
-
-    <!-- TIMETABLE + QUICK ACTIONS -->
-    <section class="two-col">
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">🗓️ Today's Schedule</span>
-          <a href="{% url 'timetable_week' %}" class="panel-link teacher">Full timetable →</a>
-        </div>
-        {% for slot in todays_timetable %}
-        <div class="timetable-item">
-          <div class="slot-time">{{ slot.start_time|time:"H:i" }} – {{ slot.end_time|time:"H:i" }}</div>
-          <div>
-            <div class="slot-subject">{{ slot.subject.name }}</div>
-            <div class="slot-class">{{ slot.class_name.name }}</div>
-          </div>
-        </div>
-        {% empty %}
-        <div class="empty-state">No classes today.</div>
-        {% endfor %}
-      </div>
-
-      <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">⚡ Quick Actions</span>
-        </div>
-        <div class="quick-actions">
-          <a href="{% url 'subjects_overview' %}" class="action-btn teacher">✅ Mark Attendance</a>
-          <a href="{% url 'subjects_overview' %}" class="action-btn teacher">📊 Enter Grades</a>
-          <a href="{% url 'my_students' %}" class="action-btn teacher">👨‍🎓 View Students</a>
-          <a href="{% url 'my_students' %}" class="action-btn teacher">📋 Class Report</a>
-        </div>
-        <div class="class-info-box">
-          <div class="class-info-title">📌 My Assigned Class</div>
-          {% if my_class %}
-          <div class="class-info-name">{{ my_class.name }}</div>
-          <div class="class-info-meta">Grade {{ my_class.grade_level }}</div>
-          {% else %}
-          <div style="color:#aaa;">No class assigned yet</div>
-          {% endif %}
-        </div>
-      </div>
-
-    </section>
-
-    <!-- STUDENT TABLE -->
-    <div class="panel">
-      <div class="panel-header">
-        <span class="panel-title">👨‍🎓 My Students</span>
-        <a href="{% url 'my_students' %}" class="panel-link teacher">View all →</a>
-      </div>
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Admission No.</th>
-            <th>Attendance</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for student in my_students_list %}
-          <tr>
-            <td>{{ student.user.get_full_name }}</td>
-            <td>{{ student.admission_number }}</td>
-            <td>{% if student.today_status == 'present' %}<span class="badge badge-green">Present</span>{% elif student.today_status == 'late' %}<span class="badge badge-orange">Late</span>{% elif student.today_status == 'absent' %}<span class="badge badge-red">Absent</span>{% else %}<span class="badge">Not marked</span>{% endif %}</td>
-            <td><a href="{% url 'my_students' %}" class="table-action teacher">View</a></td>
-          </tr>
-          {% empty %}
-          <tr><td colspan="4" class="empty-row">No students yet.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
+<div class="card">
+  <div class="card-head"><span class="card-title">Today</span><a class="link small" href="{% url 'timetable_week' %}">Full timetable</a></div>
+  {% if lessons %}
+  <div class="timeline">
+    {% for l in lessons %}
+    <div class="slot {% if not l.marked and forloop.first %}now{% endif %}">
+      <div class="time">{{ l.start_time|time:"H:i" }}</div>
+      <div class="what">{{ l.subject.name }} · {{ l.class_name }}</div>
+      {% if l.marked %}<span class="badge green">{% icon 'check' 'i-sm' %} Attendance taken</span>
+      {% else %}<a class="btn btn-sm {% if forloop.first %}btn-gold{% else %}btn-light{% endif %}" href="{% url 'mark_attendance' l.subject.pk %}">Take attendance</a>{% endif %}
     </div>
-
-  </main>
+    {% endfor %}
+  </div>
+  {% else %}<p class="muted">Enjoy the quieter day. Your lessons show up here when the timetable has them.</p>{% endif %}
 </div>
+
+<section class="grid grid-3 mt">
+  <a class="card stat" href="{% url 'assignments' %}">
+    <div class="stat-label"><span class="stat-icon">{% icon 'clip' 'i-sm' %}</span>Work to mark</div>
+    <div class="stat-value">{{ to_mark }}</div><div class="stat-note {% if to_mark %}warn{% endif %}">submission{{ to_mark|pluralize }} waiting</div>
+  </a>
+  <a class="card stat" href="{% url 'subjects_overview' %}">
+    <div class="stat-label"><span class="stat-icon">{% icon 'book' 'i-sm' %}</span>My subjects</div>
+    <div class="stat-value">{{ subject_count }}</div><div class="stat-note">{{ student_count }} students{% if my_class %} · class teacher of {{ my_class }}{% endif %}</div>
+  </a>
+  <a class="card stat" href="{% url 'inbox' %}">
+    <div class="stat-label"><span class="stat-icon">{% icon 'mail' 'i-sm' %}</span>Unread messages</div>
+    <div class="stat-value">{{ unread_count }}</div><div class="stat-note">from parents and staff</div>
+  </a>
+</section>
+
+<section class="grid grid-wide mt">
+  <div class="card">
+    <div class="card-head"><span class="card-title">Class performance this term</span><span class="small muted" style="margin-left:auto">average score</span></div>
+    {% for p in performance %}
+      <div class="hbar"><span class="small">{{ p.label }}</span>
+        <div class="track"><span class="{% if p.pct is not None and p.pct < 50 %}low{% endif %}" style="width:{{ p.pct|default:0 }}%"></span></div>
+        <span class="val">{% if p.pct is not None %}{{ p.pct }}%{% else %}–{% endif %}</span></div>
+    {% empty %}<p class="muted">No subjects assigned to you yet.</p>{% endfor %}
+  </div>
+  <div class="card">
+    <div class="card-head"><span class="card-title">Students to watch</span></div>
+    <ul class="list">
+      {% for st, why in at_risk %}
+        <li><span class="avatar sm">{{ st.user.initials }}</span>
+          <div class="grow"><div class="title">{{ st.user.display_name }}</div><div class="sub">{{ why }}</div></div>
+          {% with p=st.parents.first %}{% if p %}<a class="icon-btn" href="{% url 'message_new' %}?to={{ p.user_id }}" title="Message parent">{% icon 'mail' 'i-sm' %}</a>{% endif %}{% endwith %}
+        </li>
+      {% empty %}<li class="muted">No one is falling behind right now.</li>{% endfor %}
+    </ul>
+  </div>
+</section>
+<div class="mt">{% include "partials/announcements.html" %}</div>
 {% endblock %}

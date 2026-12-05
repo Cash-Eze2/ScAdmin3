@@ -1,0 +1,40 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Identity checks{% endblock %}
+{% block page_title %}Identity checks{% endblock %}
+{% block page_subtitle %}Ghana Card verification for staff and guardians{% endblock %}
+{% block content %}
+<div class="tabs mb">
+  {% for value, label in statuses %}
+    <a class="tab {% if status == value %}active{% endif %}" href="?status={{ value }}">{{ label }} <span class="faint">{{ counts|get_item:value|default:0 }}</span></a>
+  {% endfor %}
+  <a class="tab {% if status == 'missing' %}active{% endif %}" href="?status=missing">Not submitted <span class="faint">{{ unverified|length }}</span></a>
+</div>
+<div class="card flush">
+  {% if status == 'missing' %}
+    <table class="table stack-sm">
+      <thead><tr><th>Staff member</th><th>Role</th><th>Email</th></tr></thead>
+      <tbody>{% for u in unverified %}
+        <tr><td><div class="person"><span class="avatar sm">{{ u.initials }}</span>{{ u.display_name }}</div></td>
+          <td data-label="Role">{{ u.get_role_display }}</td><td data-label="Email">{{ u.email|default:"—" }}</td></tr>
+      {% empty %}<tr><td colspan="3" class="empty">{% icon 'check' %}Every staff member has submitted a card.</td></tr>{% endfor %}</tbody>
+    </table>
+  {% else %}
+    <form method="get" class="toolbar"><input type="hidden" name="status" value="{{ status }}">
+      <input type="search" name="q" value="{{ q }}" placeholder="Search name or card number…" class="form-control search-field"><button class="btn btn-light">Search</button></form>
+    <table class="table stack-sm">
+      <thead><tr><th>Person</th><th>Role</th><th>Card</th><th>Checks</th><th>Submitted</th><th></th></tr></thead>
+      <tbody>{% for v in items %}
+        <tr>
+          <td><div class="person"><span class="avatar sm">{{ v.user.initials }}</span>{{ v.user.display_name }}</div></td>
+          <td data-label="Role">{{ v.user.get_role_display }}</td>
+          <td data-label="Card" class="nowrap">{{ v.masked_number }}</td>
+          <td data-label="Checks">{% for k, ok in v.checks.items %}<span class="badge {% if ok %}green{% else %}red{% endif %}">{{ k|keylabel }}</span> {% empty %}<span class="faint">—</span>{% endfor %}</td>
+          <td data-label="Submitted">{{ v.submitted_at|date:"j M" }}</td>
+          <td class="actions"><a class="btn btn-sm {% if v.status == 'review' %}btn-primary{% else %}btn-light{% endif %}" href="{% url 'identity_review' v.pk %}">{% if v.status == 'review' %}Review{% else %}Open{% endif %}</a></td>
+        </tr>
+      {% empty %}<tr><td colspan="6" class="empty">{% icon 'shield' %}Nothing here.</td></tr>{% endfor %}</tbody>
+    </table>
+  {% endif %}
+</div>
+{% endblock %}

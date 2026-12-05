@@ -27,7 +27,7 @@ SECRET_KEY = config('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config('DEBUG', default=False, cast=bool)
 
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default=[], cast=Csv())
+ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv())
 
 
 # Application definition
@@ -36,6 +36,8 @@ LOGIN_URL = 'login'
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+# Ghana Card photos and selfies live here. This folder is NOT served publicly.
+PRIVATE_MEDIA_ROOT = BASE_DIR / 'private_media'
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -54,6 +56,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'core.security.SecurityGateMiddleware',   # idle timeout, 2-step setup, Ghana Card check
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
@@ -69,6 +72,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'core.context_processors.app_context',
             ],
         },
     },
@@ -105,6 +109,7 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 10},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
@@ -143,4 +148,36 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Login / logout
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'login'   # the login view sends each role to its own dashboard
+
+# Sessions: closed when the browser closes; the idle timeout is set on the Security page
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = False
+X_FRAME_OPTIONS = 'DENY'
+
+# Email (password reset links). Printed in the terminal until you add SMTP details to .env
+EMAIL_BACKEND = config('EMAIL_BACKEND', default='django.core.mail.backends.console.EmailBackend')
+EMAIL_HOST = config('EMAIL_HOST', default='')
+EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
+EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
+EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
+EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=True, cast=bool)
+DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='ScAdmin <no-reply@scadmin.local>')
+
+# Ghana Card verification
+#   IDV_PROVIDER=test   -> fake checks for development (no account needed)
+#   IDV_PROVIDER=dojah  -> real lookup against NIA records through Dojah
+IDV_PROVIDER = config('IDV_PROVIDER', default='test')
+DOJAH_BASE_URL = config('DOJAH_BASE_URL', default='https://sandbox.dojah.io')
+DOJAH_APP_ID = config('DOJAH_APP_ID', default='')
+DOJAH_SECRET_KEY = config('DOJAH_SECRET_KEY', default='')
+
+# Extra protection when the site runs in production (DEBUG=False)
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_REFERRER_POLICY = 'same-origin'
+    SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=True, cast=bool)
+    SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', default=0, cast=int)
 

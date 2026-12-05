@@ -13,7 +13,13 @@
     <div class="hero-label">{% icon 'wallet' 'i-sm' %} Fees collected</div>
     <div class="hero-value">{{ fees.collected|money:currency_symbol }}</div>
     <div class="hero-of">of {{ fees.expected|money:currency_symbol }} expected</div>
-    <div class="progress"><span style="width:{{ fees.pct }}%"></span></div>
+    <div class="progress"><span class="fee-progress" data-pct="{{ fees.pct }}"></span></div>
+    <script>
+      (function () {
+        var bar = document.querySelector('.fee-progress');
+        if (bar) bar.style.width = bar.dataset.pct + '%';
+      }());
+    </script>
     <div class="hero-foot"><strong style="color:#fff">{{ fees.pct }}%</strong> · {{ fees.outstanding|money:currency_symbol }} outstanding · {{ fees.owing_count }} student{{ fees.owing_count|pluralize }}
       <a class="btn btn-gold btn-sm" href="{% url 'fees_overview' %}">Open fees</a></div>
   </div>
@@ -43,11 +49,16 @@
       {% for b in week %}
       <div class="bar-col">
         <span class="bar-val">{% if b.pct is not None %}{{ b.pct }}%{% else %}–{% endif %}</span>
-        <div class="bar {% if forloop.last %}today{% elif b.pct is not None %}on{% endif %}" style="height:{{ b.height }}%"></div>
+        <div class="bar {% if forloop.last %}today{% elif b.pct is not None %}on{% endif %}" data-height="{{ b.height }}"></div>
         <span class="bar-label">{{ b.label }}</span>
       </div>
       {% endfor %}
     </div>
+    <script>
+      document.querySelectorAll('.bar-col .bar').forEach(function (bar) {
+        bar.style.height = bar.dataset.height + '%';
+      });
+    </script>
   </div>
   <div class="card">
     <div class="card-head"><span class="card-title">Needs attention</span></div>

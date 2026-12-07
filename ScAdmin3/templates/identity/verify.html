@@ -48,14 +48,25 @@
           {% for e in form.date_of_birth.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
         </div>
       </div>
-      <div class="upload-grid mt">
+      <h3 class="upload-heading mt">Photos of your card and face</h3>
+      <p class="small muted" style="margin:0 0 12px">Tap a box to take a photo or pick one from your device. JPG or PNG, up to 6 MB each.</p>
+      <div class="upload-grid">
         {% for field in form %}{% if field.name == 'card_front' or field.name == 'card_back' or field.name == 'selfie' %}
-          <label class="upload-tile {% if field.errors %}has-error{% endif %}" for="{{ field.id_for_label }}">
-            <span class="upload-preview" data-preview-for="{{ field.id_for_label }}">{% if field.name == 'selfie' %}{% icon 'user' 'i-lg' %}{% else %}{% icon 'idcard' 'i-lg' %}{% endif %}</span>
-            <strong>{{ field.label }}</strong>
-            <span class="small muted">{% if field.name == 'selfie' %}Face the camera, good light{% else %}Flat, all corners showing{% endif %}</span>
-            {% if not field.field.required %}<span class="small faint">On file. Upload only to replace.</span>{% endif %}
-            <input type="file" name="{{ field.html_name }}" id="{{ field.id_for_label }}" accept="image/*" {% if field.name == 'selfie' %}capture="user"{% else %}capture="environment"{% endif %} class="sr-only" data-upload-preview>
+          <label class="upload {% if field.errors %}has-error{% endif %}" for="{{ field.id_for_label }}">
+            <span class="preview" aria-hidden="true"></span>
+            {% if field.name == 'selfie' %}
+              <span class="ph-face" aria-hidden="true"></span>
+            {% else %}
+              <span class="ph-card {% if field.name == 'card_back' %}back{% endif %}" aria-hidden="true">
+                {% if field.name == 'card_front' %}<span class="ph-photo"></span><span class="ph-lines"><i></i><i></i><i class="short"></i></span>{% else %}<span class="ph-strip"></span><span class="ph-code"></span>{% endif %}
+              </span>
+            {% endif %}
+            <span class="upload-title">{{ field.label }}{% if field.field.required %} <span class="faint">*</span>{% endif %}</span>
+            <span class="small">{% if field.name == 'selfie' %}Face the camera in good light{% elif field.name == 'card_front' %}Side with your photo, all 4 corners showing{% else %}Side with the barcode, all 4 corners showing{% endif %}</span>
+            <span class="upload-cta">{% icon 'camera' 'i-sm' %} {% if field.field.required %}Add photo{% else %}Replace photo{% endif %}</span>
+            {% if not field.field.required %}<span class="badge green on-file">On file</span>{% endif %}
+            <span class="badge gold upload-done">{% icon 'check' 'i-sm' %} Photo added</span>
+            <input type="file" name="{{ field.html_name }}" id="{{ field.id_for_label }}" accept="image/*" {% if field.name == 'selfie' %}capture="user"{% else %}capture="environment"{% endif %}>
             {% for e in field.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
           </label>
         {% endif %}{% endfor %}
@@ -74,7 +85,7 @@
   </div>
   {% endif %}
   {% if required and verification.status != 'verified' %}
-    <p class="small muted mt"><a class="link" href="{% url 'logout' %}">Sign out</a> and finish later.</p>
+    <form method="post" action="{% url 'logout' %}" class="small muted mt">{% csrf_token %}<button class="link-btn">Sign out</button> and finish later.</form>
   {% endif %}
 </div>
 {% endblock %}

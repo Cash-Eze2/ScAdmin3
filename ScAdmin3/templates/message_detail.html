@@ -5,6 +5,9 @@
 {% block page_subtitle %}{{ msg.sender.display_name }} → {{ msg.recipient.display_name }}{% endblock %}
 {% block top_actions %}
   <a href="{% url 'inbox' %}" class="btn btn-light">{% icon 'back' %} Messages</a>
+  {% if can_manage %}<a href="{% url 'message_edit' msg.pk %}" class="btn btn-light">{% icon 'edit' %} Edit</a>
+  <form method="post" action="{% url 'message_delete' msg.pk %}" data-confirm="Delete this message for everyone?">{% csrf_token %}
+    <button class="btn btn-light danger-text">{% icon 'trash' %} Delete</button></form>{% endif %}
   {% if msg.recipient == request.user %}<a href="{% url 'message_new' %}?reply={{ msg.pk }}" class="btn btn-primary">{% icon 'send' %} Reply</a>{% endif %}
 {% endblock %}
 {% block content %}

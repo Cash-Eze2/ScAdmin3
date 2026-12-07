@@ -13,6 +13,7 @@
     <div class="form-actions">
       <button type="submit" class="btn btn-primary">{{ submit_label|default:"Save" }}</button>
       <a href="{{ cancel_url|default:'/' }}" class="btn btn-ghost">Cancel</a>
+      {% if delete_url %}<a href="{{ delete_url }}" class="btn btn-ghost danger-text" style="margin-left:auto">{% icon 'trash' 'i-sm' %} Delete</a>{% endif %}
       {% if extra_link %}<a href="{{ extra_link.1 }}" class="link small" style="margin-left:auto">{{ extra_link.0 }} →</a>{% endif %}
     </div>
   </form>

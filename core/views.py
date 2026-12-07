@@ -21,7 +21,7 @@ from .forms import (
     StudentForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
     FeeStructureForm, FeePaymentForm, TimetableForm, AcademicSessionForm, ProfileForm,
     SchoolSettingsForm, IdentityForm, RejectForm, AnnouncementForm, AssignmentForm,
-    SubmissionForm, MessageForm,
+    SubmissionForm, MessageForm, MessageEditForm,
 )
 from .identity import run_check
 from .security import audit, id_verification_required, two_factor_required
@@ -849,6 +849,43 @@ def announcements(request):
         'page': page, 'can_post': request.user.role in ('admin', 'teacher')})
 
 
+def can_manage_announcement(user, a):
+    """Admins manage every announcement; teachers manage their own."""
+    return user.role == 'admin' or (user.role == 'teacher' and a.author_id == user.pk)
+
+
+@role_required('admin', 'teacher')
+def announcement_edit(request, pk):
+    a = get_object_or_404(Announcement, pk=pk)
+    if not can_manage_announcement(request.user, a):
+        raise PermissionDenied
+    form = AnnouncementForm(request.POST or None, instance=a, user=request.user)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        audit(request, 'Edited announcement', a.title)
+        messages.success(request, 'Announcement updated.')
+        return redirect('announcements')
+    return render(request, 'record_form.html', {'form': form, 'title': 'Edit announcement',
+                                                'subtitle': 'Announcements', 'cancel_url': '/announcements/',
+                                                'submit_label': 'Save changes',
+                                                'delete_url': f'/announcements/{a.pk}/delete/'})
+
+
+@role_required('admin', 'teacher')
+def announcement_delete(request, pk):
+    a = get_object_or_404(Announcement, pk=pk)
+    if not can_manage_announcement(request.user, a):
+        raise PermissionDenied
+    if request.method == 'POST':
+        title = a.title
+        a.delete()
+        audit(request, 'Deleted announcement', title, 'warning')
+        messages.success(request, 'Announcement deleted.')
+        return redirect('announcements')
+    return render(request, 'confirm_delete.html', {
+        'thing': 'announcement', 'object': a.title, 'cancel_url': '/announcements/'})
+
+
 @role_required('admin', 'teacher')
 def announcement_new(request):
     form = AnnouncementForm(request.POST or None, user=request.user)
@@ -891,12 +928,60 @@ def allowed_recipients(user):
 @login_required
 def inbox(request):
     box = request.GET.get('box', 'inbox')
-    if box == 'sent':
+    q = request.GET.get('q', '').strip()
+    is_admin = request.user.role == 'admin'
+    if box == 'all' and is_admin:
+        qs = Message.objects.select_related('sender', 'recipient')
+    elif box == 'sent':
         qs = Message.objects.filter(sender=request.user).select_related('recipient')
     else:
+        box = 'inbox'
         qs = Message.objects.filter(recipient=request.user).select_related('sender')
+    if q:
+        qs = qs.filter(Q(subject__icontains=q) | Q(body__icontains=q) |
+                       Q(sender__first_name__icontains=q) | Q(sender__last_name__icontains=q) |
+                       Q(recipient__first_name__icontains=q) | Q(recipient__last_name__icontains=q))
     page = Paginator(qs, 20).get_page(request.GET.get('page'))
-    return render(request, 'inbox.html', {'page': page, 'box': box})
+    return render(request, 'inbox.html', {'page': page, 'box': box, 'q': q, 'is_admin': is_admin})
+
+
+def can_manage_message(user, msg):
+    """Admins can edit or delete any message; everyone else only what they sent."""
+    return user.role == 'admin' or msg.sender_id == user.pk
+
+
+@login_required
+def message_edit(request, pk):
+    msg = get_object_or_404(Message.objects.select_related('sender', 'recipient'), pk=pk)
+    if not can_manage_message(request.user, msg):
+        raise PermissionDenied
+    form = MessageEditForm(request.POST or None, instance=msg)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        audit(request, 'Edited message', f"{msg.subject} ({msg.sender.display_name} → {msg.recipient.display_name})")
+        messages.success(request, 'Message updated.')
+        return redirect('message_detail', pk=msg.pk)
+    return render(request, 'record_form.html', {
+        'form': form, 'title': 'Edit message',
+        'subtitle': f"{msg.sender.display_name} → {msg.recipient.display_name}",
+        'cancel_url': f'/messages/{msg.pk}/', 'submit_label': 'Save changes',
+        'delete_url': f'/messages/{msg.pk}/delete/'})
+
+
+@login_required
+def message_delete(request, pk):
+    msg = get_object_or_404(Message.objects.select_related('sender', 'recipient'), pk=pk)
+    if not can_manage_message(request.user, msg):
+        raise PermissionDenied
+    if request.method == 'POST':
+        label = f"{msg.subject} ({msg.sender.display_name} → {msg.recipient.display_name})"
+        msg.delete()
+        audit(request, 'Deleted message', label, 'warning')
+        messages.success(request, 'Message deleted.')
+        return redirect(f"/messages/?box={'all' if request.user.role == 'admin' else 'sent'}")
+    return render(request, 'confirm_delete.html', {
+        'thing': 'message', 'object': msg.subject, 'cancel_url': f'/messages/{msg.pk}/',
+        'note': 'It disappears for both the sender and the recipient.'})
 
 
 @login_required
@@ -927,7 +1012,7 @@ def message_new(request):
 @login_required
 def message_detail(request, pk):
     msg = get_object_or_404(Message.objects.select_related('sender', 'recipient'), pk=pk)
-    if request.user not in (msg.sender, msg.recipient):
+    if request.user not in (msg.sender, msg.recipient) and request.user.role != 'admin':
         raise PermissionDenied
     if msg.recipient == request.user and not msg.read_at:
         msg.read_at = timezone.now()
@@ -937,7 +1022,8 @@ def message_detail(request, pk):
     while root.reply_to_id and len(thread) < 20:
         root = root.reply_to
         thread.append(root)
-    return render(request, 'message_detail.html', {'msg': msg, 'thread': list(reversed(thread))})
+    return render(request, 'message_detail.html', {'msg': msg, 'thread': list(reversed(thread)),
+                                                   'can_manage': can_manage_message(request.user, msg)})
 
 
 # ══════════════════════════════════════════════════════════

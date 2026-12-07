@@ -11,7 +11,16 @@
     <div class="card-head" style="margin-bottom:8px"><span class="card-title">{{ a.title }}</span>
       {% if a.pinned %}<span class="badge gold">Pinned</span>{% endif %}<span class="badge muted" style="margin-left:auto">{{ a.get_audience_display }}</span></div>
     <p style="white-space:pre-line;margin:0 0 10px">{{ a.body }}</p>
-    <div class="small faint">{{ a.author.display_name|default:"School office" }} · {{ a.created_at|date:"j M Y, H:i" }}</div>
+    <div class="card-foot">
+      <span class="small faint">{{ a.author.display_name|default:"School office" }} · {{ a.created_at|date:"j M Y, H:i" }}</span>
+      {% if request.user.role == 'admin' or request.user.role == 'teacher' and a.author_id == request.user.pk %}
+      <span class="row-actions">
+        <a class="btn btn-light btn-sm" href="{% url 'announcement_edit' a.pk %}">{% icon 'edit' 'i-sm' %} Edit</a>
+        <form method="post" action="{% url 'announcement_delete' a.pk %}" data-confirm="Delete “{{ a.title }}”? This can't be undone.">{% csrf_token %}
+          <button class="btn btn-ghost btn-sm danger-text">{% icon 'trash' 'i-sm' %} Delete</button></form>
+      </span>
+      {% endif %}
+    </div>
   </article>
   {% empty %}
   <div class="card"><div class="empty">{% icon 'megaphone' %}No announcements yet.</div></div>

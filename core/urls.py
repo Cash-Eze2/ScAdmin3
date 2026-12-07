@@ -69,10 +69,14 @@ urlpatterns = [
 
     # ── Communication ──
     path('announcements/',      views.announcements,    name='announcements'),
-    path('announcements/new/',  views.announcement_new, name='announcement_new'),
-    path('messages/',           views.inbox,            name='inbox'),
-    path('messages/new/',       views.message_new,      name='message_new'),
-    path('messages/<int:pk>/',  views.message_detail,   name='message_detail'),
+    path('announcements/new/',             views.announcement_new,    name='announcement_new'),
+    path('announcements/<int:pk>/edit/',   views.announcement_edit,   name='announcement_edit'),
+    path('announcements/<int:pk>/delete/', views.announcement_delete, name='announcement_delete'),
+    path('messages/',                      views.inbox,               name='inbox'),
+    path('messages/new/',                  views.message_new,         name='message_new'),
+    path('messages/<int:pk>/',             views.message_detail,      name='message_detail'),
+    path('messages/<int:pk>/edit/',        views.message_edit,        name='message_edit'),
+    path('messages/<int:pk>/delete/',      views.message_delete,      name='message_delete'),
 
     # ── Ghana Card verification ──
     path('verify-identity/',                         views.verify_identity, name='verify_identity'),

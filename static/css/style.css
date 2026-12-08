@@ -489,3 +489,61 @@ select[multiple].form-select { min-height: 140px; }
   .content { padding: 0; max-width: none; }
   .card { box-shadow: none; border: 1px solid #ddd; }
 }
+
+/* ── Announcements & messages: edit / delete actions ── */
+.card-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.row-actions { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.row-actions form, .page-actions form { margin: 0; display: inline-flex; }
+.danger-text, .danger-text:hover { color: var(--red); }
+.msg-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.search-inline { margin-left: auto; }
+.search-inline .form-control { min-width: 220px; }
+.list > li .row-actions { margin-left: 0; }
+@media (max-width: 720px) {
+  .search-inline { margin-left: 0; width: 100%; }
+  .search-inline .form-control { width: 100%; min-width: 0; }
+  .list > li { flex-wrap: wrap; }
+  .list > li .row-actions { margin-left: auto; }
+}
+
+/* ── Ghana Card upload boxes: drawn placeholders ── */
+.upload-heading { font-size: 15px; margin: 18px 0 4px; color: var(--text); }
+.upload { min-height: 210px; transition: border-color .15s, background .15s; }
+.upload:focus-within { border-color: var(--ink); box-shadow: 0 0 0 3px rgba(30,27,75,.15); }
+.upload.has-error { border-color: var(--red); background: var(--red-soft); }
+.upload .field-error { position: relative; z-index: 2; }
+.ph-card { position: relative; width: 120px; height: 76px; border: 2px dashed var(--faint); border-radius: 10px;
+           background: var(--surface); display: flex; align-items: center; gap: 8px; padding: 10px; margin-bottom: 4px; }
+.ph-card .ph-photo { width: 30px; height: 38px; border-radius: 6px; background: #E6E3DA; flex: none; }
+.ph-card .ph-lines { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.ph-card .ph-lines i { display: block; height: 6px; border-radius: 3px; background: #E6E3DA; }
+.ph-card .ph-lines i.short { width: 60%; }
+.ph-card.back { flex-direction: column; align-items: stretch; justify-content: space-between; }
+.ph-card .ph-strip { height: 12px; border-radius: 3px; background: #E6E3DA; }
+.ph-card .ph-code { height: 18px; border-radius: 3px;
+                    background: repeating-linear-gradient(90deg, #D6D2C6 0 2px, transparent 2px 5px); }
+.ph-face { width: 58px; height: 72px; border: 2px dashed var(--faint); border-radius: 50% 50% 46% 46%;
+           background: var(--surface); margin-bottom: 4px; }
+.upload-cta { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 6px 12px; border-radius: 99px;
+              background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 600; }
+.upload .on-file { position: absolute; top: 8px; right: 8px; }
+.upload.has-file .preview { z-index: 1; }
+.upload.has-file .upload-cta { position: relative; z-index: 2; background: rgba(30,27,75,.85); }
+.upload.has-file .on-file { display: none; }
+.upload input[type=file] { z-index: 3; }
+
+/* Verification steps (Account → Ghana Card → Verified) */
+ol.steps { list-style: none; padding: 0; margin: 0 0 18px; flex-wrap: wrap; }
+ol.steps li { display: flex; align-items: center; gap: 8px; }
+ol.steps li + li::before { content: ''; width: 28px; height: 2px; background: var(--line); margin-right: 4px; }
+ol.steps .dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+                background: #EDEBE5; font-size: 11.5px; color: var(--muted); }
+ol.steps li.current { color: var(--ink); }
+ol.steps li.current .dot { background: var(--ink); color: #fff; }
+ol.steps li.done .dot { background: var(--gold); color: var(--ink); }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); font-weight: 600; text-decoration: underline; cursor: pointer; }
+@media (max-width: 720px) {
+  ol.steps { flex-wrap: nowrap; gap: 6px; font-size: 12px; }
+  ol.steps li { gap: 6px; white-space: nowrap; }
+  ol.steps li + li::before { width: 14px; margin-right: 0; }
+}

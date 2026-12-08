@@ -237,6 +237,14 @@ class IdentityTests(SchoolTestCase):
         self.assertTrue(u.id_verified)
         self.assertEqual(self.client.get('/teacher-dashboard/').status_code, 200)
 
+    def test_upload_boxes_are_shown(self):
+        self.new_teacher()
+        r = self.client.get(reverse('verify_identity'))
+        self.assertContains(r, '<label class="upload', count=3)
+        self.assertContains(r, 'ph-card', count=2)
+        self.assertContains(r, 'ph-face')
+        self.assertContains(r, 'data-ghana-card')
+
     def test_bad_format_is_refused(self):
         u = self.new_teacher()
         r = self.submit('12345')
@@ -402,6 +410,57 @@ class CommunicationTests(SchoolTestCase):
         r = self.client.get(reverse('announcements'))
         self.assertContains(r, 'For parents')
         self.assertNotContains(r, 'Staff only')
+
+    # Admins can create, read, update and delete announcements and messages
+    def test_admin_announcement_crud(self):
+        self.login('admin')
+        self.client.post(reverse('announcement_new'), {'title': 'Sports day', 'body': 'Friday', 'audience': 'all'})
+        a = Announcement.objects.get()
+        self.assertContains(self.client.get(reverse('announcements')), reverse('announcement_edit', args=[a.pk]))
+        self.assertEqual(self.client.get(reverse('announcement_edit', args=[a.pk])).status_code, 200)
+        self.client.post(reverse('announcement_edit', args=[a.pk]),
+                         {'title': 'Sports day moved', 'body': 'Now Monday', 'audience': 'parents', 'pinned': 'on'})
+        a.refresh_from_db()
+        self.assertEqual((a.title, a.audience, a.pinned), ('Sports day moved', 'parents', True))
+        self.assertEqual(self.client.get(reverse('announcement_delete', args=[a.pk])).status_code, 200)
+        self.client.post(reverse('announcement_delete', args=[a.pk]))
+        self.assertFalse(Announcement.objects.exists())
+
+    def test_teacher_manages_only_own_announcements(self):
+        theirs = Announcement.objects.create(title='Office', body='x', audience='all', author=self.admin)
+        self.login('teach')
+        self.assertEqual(self.client.get(reverse('announcement_edit', args=[theirs.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('announcement_delete', args=[theirs.pk])).status_code, 403)
+        mine = Announcement.objects.create(title='Mine', body='x', audience='students', author=self.teacher.user)
+        self.client.post(reverse('announcement_delete', args=[mine.pk]))
+        self.assertEqual(list(Announcement.objects.all()), [theirs])
+
+    def test_admin_message_crud(self):
+        m = Message.objects.create(sender=self.teacher.user, recipient=self.parent.user, subject='Fees', body='Due soon')
+        self.login('admin')
+        r = self.client.get(reverse('inbox') + '?box=all')
+        self.assertContains(r, 'Fees')
+        self.assertEqual(self.client.get(reverse('inbox') + '?box=all&q=nomatch').context['page'].paginator.count, 0)
+        self.assertEqual(self.client.get(reverse('message_detail', args=[m.pk])).status_code, 200)
+        m.refresh_from_db()
+        self.assertIsNone(m.read_at)  # an admin reading it doesn't mark it read for the parent
+        self.client.post(reverse('message_edit', args=[m.pk]), {'subject': 'Fees (corrected)', 'body': 'Due Friday'})
+        m.refresh_from_db()
+        self.assertEqual(m.subject, 'Fees (corrected)')
+        self.client.post(reverse('message_delete', args=[m.pk]))
+        self.assertFalse(Message.objects.exists())
+
+    def test_only_sender_or_admin_can_change_a_message(self):
+        m = Message.objects.create(sender=self.teacher.user, recipient=self.parent.user, subject='s', body='b')
+        self.login('parent')
+        self.assertEqual(self.client.get(reverse('message_edit', args=[m.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('message_delete', args=[m.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse('inbox') + '?box=all').context['box'], 'inbox')
+        self.client.logout()
+        self.login('teach')
+        self.client.post(reverse('message_edit', args=[m.pk]), {'subject': 's2', 'body': 'b2'})
+        m.refresh_from_db()
+        self.assertEqual(m.body, 'b2')
 
 
 # ── Fees and currency ─────────────────────────────────────

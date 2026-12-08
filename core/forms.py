@@ -211,6 +211,7 @@ class IdentityForm(StyledFormMixin, forms.ModelForm):
                   'card_back': 'Back of card', 'selfie': 'Selfie'}
         widgets = {
             'card_number': forms.TextInput(attrs={'placeholder': 'GHA-123456789-0', 'autocomplete': 'off',
+                                                  'data-ghana-card': '', 'maxlength': '15',
                                                   'pattern': r'GHA-\d{9}-\d', 'inputmode': 'text'}),
             'date_of_birth': forms.DateInput(attrs={'type': 'date'}),
             'card_front': forms.ClearableFileInput(attrs={'accept': 'image/*', 'capture': 'environment'}),
@@ -306,6 +307,18 @@ class SubmissionForm(StyledFormMixin, forms.ModelForm):
         if not data.get('text') and not data.get('file') and not self.instance.file:
             raise forms.ValidationError("Write an answer or attach a file.")
         return data
+
+
+class MessageEditForm(StyledFormMixin, forms.ModelForm):
+    """Fix a message after sending: subject and text only, the people stay the same."""
+    class Meta:
+        model  = Message
+        fields = ['subject', 'body']
+        widgets = {'body': forms.Textarea(attrs={'rows': 6})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
 
 
 class MessageForm(StyledFormMixin, forms.ModelForm):

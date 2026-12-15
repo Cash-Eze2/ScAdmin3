@@ -13,7 +13,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from core.models import (
-    User, Teacher, Student, Parent, Accountant, Class, Subject, Enrollment, Attendance, Grade,
+    User, Teacher, Student, Parent, Accountant, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeeStructure, FeePayment, Timetable, AcademicSession, IdentityVerification, Announcement,
     Assignment, Submission, Message, SchoolSettings,
 )
@@ -67,7 +67,11 @@ class Command(BaseCommand):
 
         classes = []
         for i, name in enumerate(['JHS 1A', 'JHS 2A']):
-            c, _ = Class.objects.get_or_create(name=name, defaults={'grade_level': i + 1, 'class_teacher': teachers[i]})
+            c, _ = Class.objects.get_or_create(name=name, defaults={'grade_level': i + 1, 'class_teacher': teachers[i],
+                                                                    'level': 'jhs'})
+            if c.level != 'jhs':
+                Class.objects.filter(pk=c.pk).update(level='jhs')
+                c.level = 'jhs'
             classes.append(c)
             for t, amount in (('term1', 1800 + i * 200), ('term2', 1500 + i * 200)):
                 FeeStructure.objects.get_or_create(class_name=c, term=t, defaults={'amount': amount, 'description': 'Tuition and levies'})
@@ -109,6 +113,34 @@ class Command(BaseCommand):
                                           method=random.choice(['cash', 'momo', 'bank']),
                                           amount_paid=fee.amount if n % 2 else fee.amount / 2)
 
+        # Lower school: one register a day, no lesson attendance
+        lower = []
+        for k, (name, level, year, first, last) in enumerate([
+                ('Creche', 'creche', 1, 'Afua', 'Sarpong'), ('KG 2B', 'kg', 2, 'Mabel', 'Tetteh'),
+                ('Basic 4A', 'primary', 4, 'Joseph', 'Quaye')], 4):
+            u = self.make_user(f'teacher{k}', 'teacher', first, last)
+            t = Teacher.objects.get_or_create(user=u, defaults={'employee_id': f'T{k:03}'})[0]
+            self.verify(u, 10 + k)
+            c, _ = Class.objects.get_or_create(name=name, defaults={'grade_level': year, 'level': level, 'class_teacher': t})
+            lower.append(c)
+            FeeStructure.objects.get_or_create(class_name=c, term='term1', defaults={'amount': 900 + k * 100,
+                                                                                    'description': 'Tuition and feeding'})
+            for n in range(6):
+                pf, pl = random.choice(FIRST), random.choice(LAST)
+                pu = self.make_user(f'pupil{k}{n + 1}', 'student', pf, pl)
+                pupil, _ = Student.objects.get_or_create(user=pu, defaults={'admission_number': f'ADM{k}{n + 1:03}'})
+                Enrollment.objects.get_or_create(student=pupil, class_name=c, session=session.name)
+
+        # Morning register history for every class (last 9 days)
+        for c in classes + lower:
+            for e in Enrollment.objects.filter(class_name=c, session=session.name).select_related('student'):
+                for back in range(1, 10):
+                    day = today - datetime.timedelta(days=back)
+                    if day.weekday() < 5:
+                        DailyAttendance.objects.get_or_create(student=e.student, date=day, defaults={
+                            'class_name': c, 'marked_by': c.class_teacher.user if c.class_teacher else admin,
+                            'status': random.choices(['present', 'absent', 'late', 'excused'], [16, 1, 2, 1])[0]})
+
         # Two parent accounts: one verified, one not (Ghana Card is optional for parents)
         p1 = self.make_user('parent1', 'parent', 'Adjoa', students[0].user.last_name, phone_number='0244000001')
         parent1, _ = Parent.objects.get_or_create(user=p1, defaults={'relationship': 'Mother'})
@@ -141,4 +173,4 @@ class Command(BaseCommand):
                                    body='Please finish entering term 1 grades by Friday.')
 
         self.stdout.write(self.style.SUCCESS(
-            f'Demo data ready. Sign in as demo_admin, bursar, teacher1, parent1 or student1 (password: {PASSWORD}).'))
+            f'Demo data ready. Sign in as demo_admin, bursar, teacher1, teacher5 (KG 2B), parent1 or student1 (password: {PASSWORD}).'))

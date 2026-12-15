@@ -158,13 +158,58 @@ class Parent(models.Model):
 
 
 # ── Class ─────────────────────────────────────────────────
+CLASS_LEVELS = (
+    ('creche',  'Creche'),
+    ('nursery', 'Nursery'),
+    ('kg',      'Kindergarten'),
+    ('primary', 'Primary (Basic 1–6)'),
+    ('jhs',     'JHS'),
+)
+
+
 class Class(models.Model):
+    LEVELS = CLASS_LEVELS
+    LEVEL_ORDER = {key: i for i, (key, _) in enumerate(LEVELS)}
+
     name          = models.CharField(max_length=50)        # e.g. "JHS 2"
-    grade_level   = models.IntegerField()
-    class_teacher = models.ForeignKey(Teacher, on_delete=models.SET_NULL, null=True, blank=True)
+    level         = models.CharField(max_length=10, choices=LEVELS, default='',
+                                     help_text="JHS classes also take attendance per subject.")
+    grade_level   = models.IntegerField(help_text="Year within the level, e.g. 2 for KG 2 or JHS 2.")
+    class_teacher = models.ForeignKey(Teacher, on_delete=models.SET_NULL, null=True, blank=True,
+                                      help_text="Takes the daily morning register.")
 
     class Meta:
         verbose_name_plural = "Classes"
+        # Creche → Nursery → KG → Primary → JHS, then year, then name
+        ordering = [models.Case(*[models.When(level=key, then=i) for i, (key, _) in enumerate(CLASS_LEVELS)],
+                                output_field=models.IntegerField()), 'grade_level', 'name']
+
+    @property
+    def is_jhs(self):
+        return self.level == 'jhs'
+
+    @property
+    def sort_key(self):
+        return (self.LEVEL_ORDER.get(self.level, 99), self.grade_level, self.name)
+
+    @staticmethod
+    def guess_level(name):
+        """Best guess of the level from a class name such as 'KG 2B' or 'JHS 1A'."""
+        n = (name or '').lower().replace('è', 'e')
+        if 'jhs' in n or 'junior' in n:
+            return 'jhs'
+        if 'creche' in n:
+            return 'creche'
+        if 'nursery' in n:
+            return 'nursery'
+        if 'kg' in n or 'kindergarten' in n:
+            return 'kg'
+        return 'primary'
+
+    def save(self, *args, **kwargs):
+        if not self.level:
+            self.level = self.guess_level(self.name)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name
@@ -196,19 +241,51 @@ class Enrollment(models.Model):
 
 
 # ── Attendance ────────────────────────────────────────────
+ATTENDANCE_STATUS = (
+    ('present', 'Present'),
+    ('absent',  'Absent'),
+    ('late',    'Late'),
+    ('excused', 'Excused'),
+)
+
+
+class DailyAttendance(models.Model):
+    """The morning class register, taken once a day for every class (Creche to JHS 3)."""
+    STATUS     = ATTENDANCE_STATUS
+    student    = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='daily_attendance')
+    class_name = models.ForeignKey(Class, on_delete=models.CASCADE, related_name='daily_attendance')
+    date       = models.DateField()
+    status     = models.CharField(max_length=10, choices=STATUS, default='present')
+    note       = models.CharField(max_length=120, blank=True)
+    marked_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='registers_marked')
+    marked_at  = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('student', 'date')
+        ordering = ['-date']
+        verbose_name = 'Daily register entry'
+        verbose_name_plural = 'Daily register'
+
+    def __str__(self):
+        return f"{self.student} | {self.class_name} | {self.date} — {self.status}"
+
+
 class Attendance(models.Model):
-    STATUS = (
-        ('present', 'Present'),
-        ('absent',  'Absent'),
-        ('late',    'Late'),
-    )
-    student = models.ForeignKey(Student, on_delete=models.CASCADE)
-    subject = models.ForeignKey(Subject, on_delete=models.CASCADE)
-    date    = models.DateField()
-    status  = models.CharField(max_length=10, choices=STATUS, default='present')
+    """Lesson attendance for one subject (JHS 1–3 only), taken by that subject's teacher."""
+    STATUS    = ATTENDANCE_STATUS
+    student   = models.ForeignKey(Student, on_delete=models.CASCADE)
+    subject   = models.ForeignKey(Subject, on_delete=models.CASCADE)
+    date      = models.DateField()
+    status    = models.CharField(max_length=10, choices=STATUS, default='present')
+    note      = models.CharField(max_length=120, blank=True)
+    marked_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='lessons_marked')
 
     class Meta:
         unique_together = ('student', 'subject', 'date')
+        verbose_name = 'Lesson attendance'
+        verbose_name_plural = 'Lesson attendance'
 
     def __str__(self):
         return f"{self.student} | {self.subject} | {self.date} — {self.status}"

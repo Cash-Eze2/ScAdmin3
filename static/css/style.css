@@ -547,3 +547,49 @@ ol.steps li.done .dot { background: var(--gold); color: var(--ink); }
   ol.steps li { gap: 6px; white-space: nowrap; }
   ol.steps li + li::before { width: 14px; margin-right: 0; }
 }
+
+/* ── Attendance: class register (all levels) + JHS lesson attendance ── */
+.att-switch { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+.seg-lg { padding: 4px; }
+.seg-link { padding: 8px 18px; border-radius: 99px; font-weight: 600; font-size: 14px; color: var(--muted); }
+.seg-link.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.seg-link .faint { font-weight: 500; margin-left: 4px; }
+.reg-card { display: block; color: inherit; transition: box-shadow .15s, transform .15s; }
+.reg-card:hover { box-shadow: var(--shadow-lg); transform: translateY(-1px); }
+.mt-sm { margin-top: 8px; }
+.seg input:checked + label.excused { background: var(--blue-soft); color: var(--blue); }
+.seg label .short { display: none; }
+fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.plain[disabled] .seg label { cursor: default; opacity: .75; }
+.form-control.form-sm { padding: 7px 10px; font-size: 13px; border-radius: 9px; min-width: 140px; }
+.att-table tr.row-flag td { background: var(--gold-soft); }
+.att-bar { padding-left: 22px; padding-right: 22px; align-items: center; flex-wrap: wrap; }
+.check-inline { display: inline-flex; align-items: center; gap: 8px; margin: 0 auto 0 0; font-weight: 500; }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 9px; height: 9px; border-radius: 50%; background: #E4E2DA; }
+.dots i.d-present { background: var(--ink); }
+.dots i.d-late { background: var(--gold); }
+.dots i.d-absent { background: var(--red); }
+.dots i.d-excused { background: var(--blue); }
+@media (max-width: 1180px) {
+  .seg label { padding: 6px 11px; }
+}
+@media (max-width: 720px) {
+  .seg label .full { display: none; }
+  .seg label .short { display: inline; }
+  .att-table .seg { width: 100%; justify-content: space-between; }
+  .att-table .seg label { flex: 1; text-align: center; padding: 10px 0; font-size: 14px; min-width: 44px; }
+  .att-table td.seg-cell::before { display: none; }
+  .att-table td[data-label="Note"] .form-control { flex: 1; }
+  .att-bar { padding-left: 16px; padding-right: 16px; }
+  .att-bar .btn { width: 100%; justify-content: center; }
+  .seg-lg { width: 100%; }
+  .seg-link { flex: 1; text-align: center; padding: 9px 10px; }
+  .att-switch form, .att-switch .form-control { width: 100%; max-width: none !important; }
+}
+.reg-card .card-head { flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.reg-card .card-title { white-space: nowrap; }
+.reg-card .badge { flex: none; }
+@media (max-width: 720px) {
+  .att-table td:first-child { justify-content: flex-start; text-align: left; }
+}

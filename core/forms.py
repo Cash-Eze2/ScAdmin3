@@ -136,7 +136,7 @@ def simple_form(model_cls, field_list, widget_map=None):
     return _Form
 
 
-ClassForm           = simple_form(Class, ['name', 'grade_level', 'class_teacher'])
+ClassForm           = simple_form(Class, ['name', 'level', 'grade_level', 'class_teacher'])
 SubjectForm         = simple_form(Subject, ['name', 'code', 'class_name', 'teacher'])
 EnrollmentForm      = simple_form(Enrollment, ['student', 'class_name', 'session'])
 FeeStructureForm    = simple_form(FeeStructure, ['class_name', 'term', 'amount', 'description'],

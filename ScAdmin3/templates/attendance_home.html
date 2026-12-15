@@ -1,0 +1,76 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Attendance{% endblock %}
+{% block page_title %}Attendance{% endblock %}
+{% block page_subtitle %}{{ day|date:"l j F Y" }} · {% if mode == 'subject' %}JHS lesson attendance{% else %}Morning class register{% endif %}{% endblock %}
+{% block content %}
+<div class="att-switch mb">
+  <div class="seg seg-lg" role="tablist" aria-label="Attendance type">
+    <a href="?mode=class&date={{ day|date:'Y-m-d' }}" class="seg-link {% if mode == 'class' %}on{% endif %}" role="tab" aria-selected="{% if mode == 'class' %}true{% else %}false{% endif %}">By class</a>
+    <a href="?mode=subject&date={{ day|date:'Y-m-d' }}" class="seg-link {% if mode == 'subject' %}on{% endif %}" role="tab" aria-selected="{% if mode == 'subject' %}true{% else %}false{% endif %}">By subject <span class="faint small">JHS 1–3</span></a>
+  </div>
+  <form method="get">
+    <input type="hidden" name="mode" value="{{ mode }}">
+    <label for="date" class="sr-only">Date</label>
+    <input type="date" id="date" name="date" value="{{ day|date:'Y-m-d' }}" class="form-control" data-autosubmit style="max-width:190px">
+  </form>
+</div>
+
+<div class="{% if levels and mode == 'class' %}grid grid-wide{% endif %}">
+<div>
+{% if mode == 'class' %}
+  <div class="grid grid-3">
+    {% for c in registers %}
+    <a class="card reg-card" href="{% url 'class_register' c.pk %}?date={{ day|date:'Y-m-d' }}">
+      <div class="card-head" style="margin-bottom:6px">
+        <span class="card-title">{{ c.name }}</span>
+        {% if c.taken %}<span class="badge green" style="margin-left:auto">{% icon 'check' 'i-sm' %} Taken</span>
+        {% elif c.pupils %}<span class="badge gold" style="margin-left:auto">Not taken</span>
+        {% else %}<span class="badge muted" style="margin-left:auto">No pupils</span>{% endif %}
+      </div>
+      <div class="muted small">{{ c.get_level_display }} · {{ c.pupils }} pupil{{ c.pupils|pluralize }}{% if request.user.role == 'admin' %} · {{ c.class_teacher|default:"No class teacher" }}{% endif %}</div>
+      {% if c.taken %}<div class="small mt-sm"><strong>{{ c.pct|default_if_none:"–" }}%</strong> in school{% if c.absent %} · <span style="color:var(--red)">{{ c.absent }} absent</span>{% endif %}</div>{% endif %}
+    </a>
+    {% empty %}
+    <div class="card" style="grid-column:1/-1"><div class="empty">{% icon 'grid' %}
+      {% if request.user.role == 'teacher' %}You aren't a class teacher yet, so there's no register to take. Your JHS lessons are under <a class="link" href="?mode=subject">By subject</a>.
+      {% else %}No classes yet. <a class="link" href="{% url 'record_create' 'classes' %}">Add a class</a>.{% endif %}</div></div>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="grid grid-3">
+    {% for s in lessons %}
+    <div class="card">
+      <div class="card-head" style="margin-bottom:6px">
+        <span class="card-title">{{ s.name }}</span>
+        {% if s.taken %}<span class="badge green" style="margin-left:auto">Taken</span>{% else %}<span class="badge gold" style="margin-left:auto">Not taken</span>{% endif %}
+      </div>
+      <div class="muted small">{{ s.class_name }}{% if s.period %} · {{ s.period.start_time|time:"H:i" }}–{{ s.period.end_time|time:"H:i" }}{% endif %}{% if request.user.role == 'admin' %} · {{ s.teacher|default:"No teacher" }}{% endif %}</div>
+      <div class="form-actions" style="margin-top:16px">
+        <a class="btn btn-sm {% if request.user.role == 'admin' %}btn-light{% else %}btn-primary{% endif %}" href="{% url 'mark_attendance' s.pk %}?date={{ day|date:'Y-m-d' }}">
+          {% icon 'check' 'i-sm' %} {% if request.user.role == 'admin' %}View{% elif s.taken %}Edit attendance{% else %}Take attendance{% endif %}</a>
+      </div>
+    </div>
+    {% empty %}
+    <div class="card" style="grid-column:1/-1"><div class="empty">{% icon 'book' %}
+      {% if request.user.role == 'teacher' %}You don't teach any JHS subjects, so there's no lesson attendance to take.{% else %}No JHS subjects yet. Set a class's level to JHS and add subjects to it.{% endif %}</div></div>
+    {% endfor %}
+  </div>
+  {% if request.user.role == 'admin' and lessons %}<p class="muted small mt">Only each subject's own teacher can mark lesson attendance. You can view every lesson.</p>{% endif %}
+{% endif %}
+</div>
+
+{% if levels and mode == 'class' %}
+<aside class="card">
+  <div class="card-head"><span class="card-title">{% if is_today %}Today{% else %}{{ day|date:"D j M" }}{% endif %} across school</span></div>
+  <ul class="list">
+    {% for l in levels %}
+    <li><span class="grow"><span class="title">{{ l.label }}</span></span>
+      {% if l.done == l.total %}<span class="badge green">{% icon 'check' 'i-sm' %} {{ l.done }}/{{ l.total }}</span>
+      {% else %}<span class="badge gold">{{ l.done }}/{{ l.total }}</span>{% endif %}</li>
+    {% endfor %}
+  </ul>
+</aside>
+{% endif %}
+</div>
+{% endblock %}

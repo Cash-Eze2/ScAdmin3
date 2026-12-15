@@ -10,6 +10,15 @@
 {% block content %}
 {% if not teacher %}<div class="alert warning">Your teacher profile isn't set up yet. Ask the school admin to add you under Teachers.</div>{% endif %}
 
+{% if my_class %}
+<div class="hero mb">
+  <div class="hero-label">{% icon 'check' 'i-sm' %} Morning register · {{ my_class }}</div>
+  <div class="hero-value">{% if register_taken %}Taken{% else %}Not taken yet{% endif %}</div>
+  <div class="hero-foot">{% if register_taken %}You can still edit it today.{% else %}Mark who's in school this morning. Parents of absent pupils get a message.{% endif %}
+    <a class="btn btn-gold btn-sm" href="{% url 'class_register' my_class.pk %}">{% if register_taken %}Edit register{% else %}Take register{% endif %}</a></div>
+</div>
+{% endif %}
+
 <div class="card">
   <div class="card-head"><span class="card-title">Today</span><a class="link small" href="{% url 'timetable_week' %}">Full timetable</a></div>
   {% if lessons %}
@@ -18,7 +27,8 @@
     <div class="slot {% if not l.marked and forloop.first %}now{% endif %}">
       <div class="time">{{ l.start_time|time:"H:i" }}</div>
       <div class="what">{{ l.subject.name }} · {{ l.class_name }}</div>
-      {% if l.marked %}<span class="badge green">{% icon 'check' 'i-sm' %} Attendance taken</span>
+      {% if not l.needs_register %}<span class="badge muted">Daily register only</span>
+      {% elif l.marked %}<span class="badge green">{% icon 'check' 'i-sm' %} Attendance taken</span>
       {% else %}<a class="btn btn-sm {% if forloop.first %}btn-gold{% else %}btn-light{% endif %}" href="{% url 'mark_attendance' l.subject.pk %}">Take attendance</a>{% endif %}
     </div>
     {% endfor %}

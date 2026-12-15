@@ -19,7 +19,8 @@ def _nav(user):
                 ('Classes', r('record_list', args=['classes']), 'grid', ['classes']),
                 ('Subjects', r('record_list', args=['subjects']), 'book', ['subjects']),
                 ('Enrollments', r('record_list', args=['enrollments']), 'clip', ['enrollments']),
-                ('Attendance & grades', r('subjects_overview'), 'check', ['subjects_overview', 'mark_attendance', 'enter_grades']),
+                ('Attendance', r('attendance_home'), 'check', ['attendance_home', 'class_register', 'mark_attendance']),
+                ('Grades', r('subjects_overview'), 'chart', ['subjects_overview', 'enter_grades']),
                 ('Timetable', r('timetable_week'), 'calendar', ['timetable', 'timetable_week']),
             ]),
             ('Operations', [
@@ -38,7 +39,8 @@ def _nav(user):
         return [
             ('Today', [('Dashboard', r('teacher_dashboard'), 'home', ['teacher_dashboard'])]),
             ('Teaching', [
-                ('My classes', r('subjects_overview'), 'book', ['subjects_overview', 'mark_attendance', 'enter_grades']),
+                ('Attendance', r('attendance_home'), 'check', ['attendance_home', 'class_register', 'mark_attendance']),
+                ('My classes', r('subjects_overview'), 'book', ['subjects_overview', 'enter_grades']),
                 ('My students', r('my_students'), 'users', ['my_students']),
                 ('Assignments', r('assignments'), 'clip', ['assignments', 'assignment_new', 'assignment_detail']),
                 ('Timetable', r('timetable_week'), 'calendar', ['timetable_week']),
@@ -96,7 +98,7 @@ def _bottom_nav(user, groups):
     items = [item for _, links in groups for item in links]
     wanted = {
         'admin': ['Dashboard', 'Students', 'Fees', 'Messages'],
-        'teacher': ['Dashboard', 'My classes', 'Assignments', 'Messages'],
+        'teacher': ['Dashboard', 'Attendance', 'My classes', 'Messages'],
         'accountant': ['Dashboard', 'Payments', 'Balances report', 'Messages'],
         'parent': ['Home', 'Grades', 'Fees', 'Messages'],
         'student': ['Dashboard', 'Timetable', 'Homework', 'Results'],

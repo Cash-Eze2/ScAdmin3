@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from .models import (
-    User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, Grade,
+    User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeePayment, FeeStructure, Timetable, AcademicSession, SchoolSettings, AuditLog,
     IdentityVerification, Announcement, Assignment, Submission, Message,
 )
@@ -75,12 +75,37 @@ def fee_summary(student):
     return total, paid, total - paid
 
 
+ATTENDED = ('present', 'late')
+
+
+def rate(qs):
+    """% of records where the student was in school (present or late). Excused days don't count against them."""
+    counted = qs.exclude(status='excused')
+    total = counted.count()
+    return round(counted.filter(status__in=ATTENDED).count() / total * 100) if total else None
+
+
 def attendance_pct(student, since=None):
+    """Attendance % from the daily morning register."""
+    records = DailyAttendance.objects.filter(student=student)
+    if since:
+        records = records.filter(date__gte=since)
+    return rate(records)
+
+
+def subject_attendance(student, since=None):
+    """[(subject, %)] lesson attendance per subject, for JHS students."""
     records = Attendance.objects.filter(student=student)
     if since:
         records = records.filter(date__gte=since)
-    total = records.count()
-    return round(records.filter(status='present').count() / total * 100) if total else None
+    rows = []
+    for subject in Subject.objects.filter(pk__in=records.values('subject')).order_by('name'):
+        rows.append((subject, rate(records.filter(subject=subject))))
+    return rows
+
+
+def sort_classes(classes):
+    return sorted(classes, key=lambda c: c.sort_key)
 
 
 def average_score(student, term=None):
@@ -176,11 +201,10 @@ def week_attendance(students=None):
     """Present % for each of the last 5 school days."""
     bars = []
     for day in school_days(5):
-        qs = Attendance.objects.filter(date=day)
+        qs = DailyAttendance.objects.filter(date=day)
         if students is not None:
             qs = qs.filter(student__in=students)
-        total = qs.count()
-        pct = round(qs.filter(status='present').count() / total * 100) if total else None
+        pct = rate(qs)
         bars.append({'label': day.strftime('%a'), 'pct': pct, 'height': pct or 0})
     return bars
 
@@ -189,12 +213,12 @@ def week_attendance(students=None):
 def admin_dashboard(request):
     today = timezone.localdate()
     fees = fee_totals()
-    today_qs = Attendance.objects.filter(date=today)
-    total_today = today_qs.count()
-    present_pct = round(today_qs.filter(status='present').count() / total_today * 100) if total_today else None
+    present_pct = rate(DailyAttendance.objects.filter(date=today))
+    registers_missing = [c for c in Class.objects.all()
+                         if class_students(c).exists() and not DailyAttendance.objects.filter(class_name=c, date=today).exists()]
 
     two_weeks = today - timedelta(days=14)
-    chronic = (Attendance.objects.filter(date__gte=two_weeks, status='absent')
+    chronic = (DailyAttendance.objects.filter(date__gte=two_weeks, status='absent')
                .values('student').annotate(n=Count('date', distinct=True)).filter(n__gte=3).count())
     unverified_staff = User.objects.filter(role__in=User.STAFF_ROLES, is_superuser=False).exclude(
         identity__status=IdentityVerification.VERIFIED).count()
@@ -204,6 +228,8 @@ def admin_dashboard(request):
     attention = []
     if reviews:
         attention.append(('shield', f"{reviews} Ghana Card check(s) need your review", 'identity_queue', None))
+    if registers_missing and today.weekday() < 5:
+        attention.append(('check', f"{len(registers_missing)} class register(s) not taken yet today", 'attendance_home', None))
     if chronic:
         attention.append(('alert', f"{chronic} student(s) absent 3+ days in the last 2 weeks", 'reports', None))
     if fees['owing_count']:
@@ -238,10 +264,13 @@ def teacher_dashboard(request):
     if teacher:
         for lesson in Timetable.objects.filter(subject__teacher=teacher, day=today.strftime('%A').lower()) \
                 .select_related('subject', 'class_name').order_by('start_time'):
+            lesson.needs_register = lesson.class_name.is_jhs
             lesson.marked = Attendance.objects.filter(subject=lesson.subject, date=today).exists()
             lessons.append(lesson)
 
-    students = Student.objects.filter(enrollment__class_name__in=[s.class_name for s in subjects]).distinct()
+    my_class = Class.objects.filter(class_teacher=teacher).first() if teacher else None
+    taught = [s.class_name for s in subjects] + ([my_class] if my_class else [])
+    students = Student.objects.filter(enrollment__class_name__in=taught).distinct()
     if current_session_name():
         students = students.filter(enrollment__session=current_session_name())
     since = today - timedelta(days=30)
@@ -262,9 +291,9 @@ def teacher_dashboard(request):
         avg = Grade.objects.filter(subject=s, term=current_term()).aggregate(a=Avg('score'))['a']
         performance.append({'label': f"{s.name} · {s.class_name}", 'pct': round(float(avg)) if avg is not None else None})
 
-    my_class = Class.objects.filter(class_teacher=teacher).first() if teacher else None
+    register_taken = bool(my_class) and DailyAttendance.objects.filter(class_name=my_class, date=today).exists()
     return render(request, 'teacher_dashboard.html', {
-        'teacher': teacher, 'lessons': lessons, 'my_class': my_class,
+        'teacher': teacher, 'lessons': lessons, 'my_class': my_class, 'register_taken': register_taken,
         'subject_count': subjects.count(), 'student_count': students.count(),
         'to_mark': Submission.objects.filter(assignment__subject__in=subjects, score__isnull=True).count(),
         'at_risk': at_risk[:6], 'performance': performance,
@@ -312,7 +341,7 @@ def student_snapshot(student):
         'position': position, 'class_size': class_size, 'best': best,
         'recent_grades': Grade.objects.filter(student=student).select_related('subject').order_by('-id')[:4],
         'homework': homework,
-        'today_status': Attendance.objects.filter(student=student, date=timezone.localdate()).values_list('status', flat=True).first(),
+        'today_status': DailyAttendance.objects.filter(student=student, date=timezone.localdate()).values_list('status', flat=True).first(),
     }
 
 
@@ -407,8 +436,8 @@ RECORDS = {
     },
     'classes': {
         'model': Class, 'form': ClassForm, 'title': 'Classes', 'singular': 'class',
-        'columns': [('Name', 'name'), ('Grade level', 'grade_level'), ('Class teacher', 'class_teacher')],
-        'search': ['name'], 'order': ['grade_level', 'name'],
+        'columns': [('Name', 'name'), ('Level', 'level'), ('Year', 'grade_level'), ('Class teacher', 'class_teacher')],
+        'search': ['name'], 'order': [],
     },
     'subjects': {
         'model': Subject, 'form': SubjectForm, 'title': 'Subjects', 'singular': 'subject',
@@ -464,7 +493,9 @@ def get_record_config(request, kind):
 @login_required
 def record_list(request, kind):
     cfg = get_record_config(request, kind)
-    qs = cfg['model'].objects.all().order_by(*cfg['order'])
+    qs = cfg['model'].objects.all()
+    if cfg['order']:
+        qs = qs.order_by(*cfg['order'])
     if cfg.get('person'):
         qs = qs.select_related('user', 'user__identity')
     q = request.GET.get('q', '').strip()
@@ -493,7 +524,7 @@ def record_list(request, kind):
     rows = [(obj, [(label, resolve(obj, path), label in money) for label, path in cfg['columns']]) for obj in page]
     return render(request, 'record_list.html', {
         'cfg': cfg, 'kind': kind, 'headers': headers, 'rows': rows, 'page': page, 'q': q,
-        'classes': Class.objects.order_by('grade_level', 'name') if cfg.get('class_filter') else None,
+        'classes': Class.objects.all() if cfg.get('class_filter') else None,
         'class_id': class_id,
     })
 
@@ -561,34 +592,206 @@ def subjects_overview(request):
     subjects = list(subjects_for(request.user))
     for s in subjects:
         s.student_count = class_students(s.class_name).count()
-        s.marked_today = Attendance.objects.filter(subject=s, date=today).exists()
+        s.takes_attendance = s.class_name.is_jhs
+        s.marked_today = s.takes_attendance and Attendance.objects.filter(subject=s, date=today).exists()
+    subjects.sort(key=lambda s: (s.class_name.sort_key, s.name))
     return render(request, 'subjects_overview.html', {'subjects': subjects})
+
+
+# ── Attendance ────────────────────────────────────────────
+def parse_date(value):
+    from datetime import date as _date
+    try:
+        return _date.fromisoformat(value) if value else timezone.localdate()
+    except ValueError:
+        return timezone.localdate()
+
+
+def can_mark_register(user, klass):
+    """Admins, and the class teacher of that class, take the morning register."""
+    return user.role == 'admin' or (klass.class_teacher_id and klass.class_teacher.user_id == user.id)
+
+
+def can_mark_lesson(user, subject):
+    """Only the subject's own teacher marks lesson attendance (admins can view it)."""
+    return user.role == 'teacher' and bool(subject.teacher_id) and subject.teacher.user_id == user.id
+
+
+def notify_parents_of_absence(request, student, klass, day, note=''):
+    """In-app message to every parent linked to an absent child."""
+    sent = 0
+    for parent in student.parents.select_related('user'):
+        body = (f"{student.user.display_name} was marked absent at the morning register for {klass} "
+                f"on {day:%A %d %B %Y}.")
+        if note:
+            body += f"\n\nNote from school: {note}"
+        body += "\n\nIf you know why, please reply to this message so the class teacher can update the register."
+        Message.objects.create(sender=request.user, recipient=parent.user,
+                               subject=f"Absence: {student.user.first_name} · {day:%d %b}", body=body)
+        sent += 1
+    return sent
+
+
+def read_register(request, students, model):
+    """Pull status + note for each student out of the posted form."""
+    valid = dict(model.STATUS)
+    rows = {}
+    for st in students:
+        status = request.POST.get(f'status_{st.pk}', 'present')
+        rows[st.pk] = (status if status in valid else 'present',
+                       request.POST.get(f'note_{st.pk}', '').strip()[:120])
+    return rows
+
+
+@role_required('admin', 'teacher')
+def attendance_home(request):
+    """Pick a class register (all levels) or, for JHS, a subject lesson."""
+    user = request.user
+    day = parse_date(request.GET.get('date'))
+    mode = 'subject' if request.GET.get('mode') == 'subject' else 'class'
+    teacher = Teacher.objects.filter(user=user).first()
+
+    classes = Class.objects.select_related('class_teacher__user')
+    if user.role == 'teacher':
+        classes = classes.filter(class_teacher=teacher) if teacher else classes.none()
+    taken = set(DailyAttendance.objects.filter(date=day).values_list('class_name_id', flat=True).distinct())
+    registers = []
+    for c in sort_classes(classes):
+        c.pupils = class_students(c).count()
+        c.taken = c.pk in taken
+        if c.taken:
+            qs = DailyAttendance.objects.filter(class_name=c, date=day)
+            c.absent = qs.filter(status='absent').count()
+            c.pct = rate(qs)
+        registers.append(c)
+
+    lessons = Subject.objects.filter(class_name__level='jhs').select_related('class_name', 'teacher__user')
+    if user.role == 'teacher':
+        lessons = lessons.filter(teacher=teacher) if teacher else lessons.none()
+    marked = set(Attendance.objects.filter(date=day).values_list('subject_id', flat=True).distinct())
+    lessons = sorted(lessons, key=lambda s: (s.class_name.sort_key, s.name))
+    weekday = day.strftime('%A').lower()
+    for s in lessons:
+        s.taken = s.pk in marked
+        s.period = Timetable.objects.filter(subject=s, day=weekday).order_by('start_time').first()
+
+    # Admin's school-wide view: register completion per level
+    levels = []
+    if user.role == 'admin':
+        for key, label in Class.LEVELS:
+            group = [c for c in registers if c.level == key and c.pupils]
+            if group:
+                levels.append({'label': label, 'done': sum(1 for c in group if c.taken), 'total': len(group)})
+
+    return render(request, 'attendance_home.html', {
+        'mode': mode, 'day': day, 'registers': registers, 'lessons': lessons, 'levels': levels,
+        'is_today': day == timezone.localdate(),
+    })
+
+
+@role_required('admin', 'teacher')
+def class_register(request, class_id):
+    """Daily morning register for one class, any level from Creche to JHS 3."""
+    klass = get_object_or_404(Class.objects.select_related('class_teacher__user'), pk=class_id)
+    if not can_mark_register(request.user, klass):
+        raise PermissionDenied
+    day = parse_date(request.POST.get('date') or request.GET.get('date'))
+    students = list(class_students(klass))
+
+    if request.method == 'POST':
+        if day > timezone.localdate():
+            messages.error(request, "You can't take a register for a future date.")
+            return redirect(f"{request.path}?date={day}")
+        posted = read_register(request, students, DailyAttendance)
+        before = dict(DailyAttendance.objects.filter(class_name=klass, date=day).values_list('student_id', 'status'))
+        notify = request.POST.get('notify_parents') == 'on'
+        told = 0
+        for st in students:
+            status, note = posted[st.pk]
+            DailyAttendance.objects.update_or_create(
+                student=st, date=day,
+                defaults={'class_name': klass, 'status': status, 'note': note, 'marked_by': request.user})
+            if notify and status == 'absent' and before.get(st.pk) != 'absent':
+                told += notify_parents_of_absence(request, st, klass, day, note)
+        audit(request, 'Took class register', f"{klass} · {day} · {sum(1 for v in posted.values() if v[0] == 'absent')} absent")
+        msg = f"Register saved for {klass} on {day:%a %d %b}."
+        if told:
+            msg += f" {told} parent{'s' if told != 1 else ''} told about absences."
+        messages.success(request, msg)
+        return redirect(f"{request.path}?date={day}")
+
+    existing = {a.student_id: a for a in DailyAttendance.objects.filter(class_name=klass, date=day)}
+    recent_days = school_days(5, day - timedelta(days=1))
+    history = {}
+    for a in DailyAttendance.objects.filter(student__in=students, date__in=recent_days):
+        history.setdefault(a.student_id, {})[a.date] = a.status
+    rows = []
+    for st in students:
+        rec = existing.get(st.pk)
+        rows.append({'student': st, 'status': rec.status if rec else 'present', 'note': rec.note if rec else '',
+                     'recent': [history.get(st.pk, {}).get(d) for d in recent_days]})
+    counts = {k: sum(1 for r in rows if r['status'] == k) for k, _ in DailyAttendance.STATUS}
+    return render(request, 'attendance_register.html', {
+        'klass': klass, 'rows': rows, 'date': day.isoformat(), 'day': day, 'already_marked': bool(existing),
+        'statuses': DailyAttendance.STATUS, 'counts': counts, 'mode': 'class',
+        'future': day > timezone.localdate(), 'can_edit': True,
+    })
 
 
 @role_required('teacher', 'admin')
 def mark_attendance(request, subject_id):
-    subject = get_object_or_404(Subject.objects.select_related('class_name'), pk=subject_id)
-    check_subject_access(request.user, subject)
-    date = request.POST.get('date') or request.GET.get('date') or timezone.localdate().isoformat()
-    students = class_students(subject.class_name)
+    """Lesson attendance for one JHS subject. Absent-at-register students start as absent."""
+    subject = get_object_or_404(Subject.objects.select_related('class_name', 'teacher__user'), pk=subject_id)
+    user = request.user
+    if user.role == 'teacher' and not can_mark_lesson(user, subject):
+        raise PermissionDenied
+    if not subject.class_name.is_jhs:
+        messages.info(request, f"{subject.class_name} takes one daily register instead of lesson attendance.")
+        if can_mark_register(user, subject.class_name):
+            return redirect('class_register', subject.class_name_id)
+        return redirect('attendance_home')
+    can_edit = can_mark_lesson(user, subject)
+    day = parse_date(request.POST.get('date') or request.GET.get('date'))
+    students = list(class_students(subject.class_name))
 
     if request.method == 'POST':
-        for student in students:
-            status = request.POST.get(f'status_{student.pk}', 'present')
-            if status not in dict(Attendance.STATUS):
-                status = 'present'
+        if not can_edit:
+            raise PermissionDenied
+        if day > timezone.localdate():
+            messages.error(request, "You can't take attendance for a future date.")
+            return redirect(f"{request.path}?date={day}")
+        posted = read_register(request, students, Attendance)
+        for st in students:
+            status, note = posted[st.pk]
             Attendance.objects.update_or_create(
-                student=student, subject=subject, date=date, defaults={'status': status})
-        audit(request, 'Saved attendance', f"{subject} · {date}")
-        messages.success(request, f"Attendance saved for {date}.")
-        return redirect(f"{request.path}?date={date}")
+                student=st, subject=subject, date=day,
+                defaults={'status': status, 'note': note, 'marked_by': user})
+        audit(request, 'Saved lesson attendance', f"{subject} · {day}")
+        messages.success(request, f"Lesson attendance saved for {day:%a %d %b}.")
+        return redirect(f"{request.path}?date={day}")
 
-    existing = dict(Attendance.objects.filter(subject=subject, date=date).values_list('student_id', 'status'))
-    rows = [(s, existing.get(s.pk, 'present')) for s in students]
-    counts = {k: sum(1 for _, st in rows if st == k) for k, _ in Attendance.STATUS}
-    return render(request, 'attendance_mark.html', {
-        'subject': subject, 'rows': rows, 'date': date, 'already_marked': bool(existing),
-        'statuses': Attendance.STATUS, 'counts': counts,
+    existing = {a.student_id: a for a in Attendance.objects.filter(subject=subject, date=day)}
+    morning = dict(DailyAttendance.objects.filter(student__in=students, date=day).values_list('student_id', 'status'))
+    rows, premarked = [], 0
+    for st in students:
+        rec = existing.get(st.pk)
+        am = morning.get(st.pk)
+        if rec:
+            status = rec.status
+        elif am in ('absent', 'excused'):
+            status, premarked = am, premarked + 1
+        else:
+            status = 'present'
+        rows.append({'student': st, 'status': status, 'note': rec.note if rec else '', 'morning': am,
+                     'skipped': am in ATTENDED and status == 'absent' and bool(rec)})
+    counts = {k: sum(1 for r in rows if r['status'] == k) for k, _ in Attendance.STATUS}
+    period = Timetable.objects.filter(subject=subject, day=day.strftime('%A').lower()).order_by('start_time').first()
+    return render(request, 'attendance_register.html', {
+        'subject': subject, 'klass': subject.class_name, 'rows': rows, 'date': day.isoformat(), 'day': day,
+        'already_marked': bool(existing), 'statuses': Attendance.STATUS, 'counts': counts, 'mode': 'subject',
+        'morning_taken': bool(morning), 'premarked': premarked if not existing else 0, 'period': period,
+        'future': day > timezone.localdate(), 'can_edit': can_edit,
+        'skipped': sum(1 for r in rows if r['skipped']),
     })
 
 
@@ -669,7 +872,7 @@ def timetable_week(request):
     days = [(key, label, [l for l in lessons if l.day == key], key == today) for key, label in Timetable.DAYS]
     return render(request, 'timetable_week.html', {
         'days': days, 'heading': heading,
-        'classes': Class.objects.order_by('name') if user.role == 'admin' else None,
+        'classes': Class.objects.all() if user.role == 'admin' else None,
         'selected_class': request.GET.get('class', ''),
     })
 
@@ -699,11 +902,16 @@ def my_grades(request):
 @role_required('student', 'parent')
 def my_attendance(request):
     student = student_for_request(request)
-    records = Attendance.objects.filter(student=student).select_related('subject').order_by('-date')
-    counts = {key: records.filter(status=key).count() for key, _ in Attendance.STATUS}
+    records = DailyAttendance.objects.filter(student=student).select_related('class_name').order_by('-date')
+    counts = {key: records.filter(status=key).count() for key, _ in DailyAttendance.STATUS}
     page = Paginator(records, 30).get_page(request.GET.get('page'))
+    klass = student.current_class
+    by_subject = subject_attendance(student) if klass and klass.is_jhs else []
+    missed_lessons = (Attendance.objects.filter(student=student, status='absent').select_related('subject')
+                      .order_by('-date')[:10] if by_subject else [])
     return render(request, 'my_attendance.html', {
         'page': page, 'counts': counts, 'pct': attendance_pct(student), 'student': student,
+        'by_subject': by_subject, 'missed_lessons': missed_lessons,
         **child_context(request, student),
     })
 

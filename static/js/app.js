@@ -24,7 +24,7 @@ document.addEventListener('DOMContentLoaded', function () {
   var attForm = document.querySelector('[data-attendance]');
   if (attForm) {
     var update = function () {
-      ['present', 'absent', 'late'].forEach(function (s) {
+      ['present', 'absent', 'late', 'excused'].forEach(function (s) {
         var n = attForm.querySelectorAll('input[value="' + s + '"]:checked').length;
         var el = document.querySelector('[data-count="' + s + '"]');
         if (el) el.textContent = n;

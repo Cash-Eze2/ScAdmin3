@@ -49,6 +49,8 @@ urlpatterns = [
 
     # ── Teaching ──
     path('subjects/',                             views.subjects_overview, name='subjects_overview'),
+    path('attendance/',                 views.attendance_home,   name='attendance_home'),
+    path('classes/<int:class_id>/register/', views.class_register, name='class_register'),
     path('subjects/<int:subject_id>/attendance/', views.mark_attendance,   name='mark_attendance'),
     path('subjects/<int:subject_id>/grades/',     views.enter_grades,      name='enter_grades'),
     path('my-students/',                          views.my_students,       name='my_students'),

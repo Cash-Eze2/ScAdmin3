@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 from .models import (
     User, Teacher, Student, Class, Subject,
-    Enrollment, Attendance, Grade,
+    Enrollment, Attendance, DailyAttendance, Grade,
     FeeStructure, FeePayment, Timetable, AcademicSession,
     Parent, Accountant, SchoolSettings, AuditLog, IdentityVerification,
     Announcement, Assignment, Submission, Message,
@@ -81,9 +81,17 @@ class EnrollmentAdmin(admin.ModelAdmin):
 
 
 # ── Attendance ────────────────────────────────────────────
+@admin.register(DailyAttendance)
+class DailyAttendanceAdmin(admin.ModelAdmin):
+    list_display  = ('student', 'class_name', 'date', 'status', 'note', 'marked_by')
+    search_fields = ('student__user__username', 'student__user__first_name', 'student__user__last_name')
+    list_filter   = ('status', 'date', 'class_name__level', 'class_name')
+    list_editable = ('status',)
+
+
 @admin.register(Attendance)
 class AttendanceAdmin(admin.ModelAdmin):
-    list_display  = ('student', 'subject', 'date', 'status')
+    list_display  = ('student', 'subject', 'date', 'status', 'note')
     search_fields = ('student__user__username',)
     list_filter   = ('status', 'date', 'subject')
 

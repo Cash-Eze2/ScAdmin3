@@ -11,7 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .models import (
-    User, Teacher, Student, Parent, Accountant, Class, Subject, Enrollment, Attendance, Grade,
+    User, Teacher, Student, Parent, Accountant, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeeStructure, FeePayment, AcademicSession, SchoolSettings, IdentityVerification, AuditLog,
     Announcement, Assignment, Submission, Message,
 )
@@ -349,6 +349,134 @@ class GradeTests(SchoolTestCase):
 
 
 class AttendanceTests(SchoolTestCase):
+    def make_kg(self):
+        tu = User.objects.create_user('kgteach', password=PW, role='teacher', first_name='Mabel', last_name='Tetteh')
+        kg_teacher = Teacher.objects.create(user=tu, employee_id='T9')
+        verified(tu, 9)
+        kg = Class.objects.create(name='KG 2B', grade_level=2, class_teacher=kg_teacher)
+        pu = User.objects.create_user('pupil', password=PW, role='student', first_name='Nana', last_name='Yeboah')
+        pupil = Student.objects.create(user=pu, admission_number='K001')
+        Enrollment.objects.create(student=pupil, class_name=kg, session='2025/2026')
+        kg_subject = Subject.objects.create(name='Numeracy', code='NUM2', class_name=kg, teacher=kg_teacher)
+        return kg, pupil, kg_subject
+
+    def test_level_is_guessed_from_the_class_name(self):
+        self.assertEqual(self.klass.level, 'jhs')
+        for name, level in [('Creche', 'creche'), ('Nursery 1', 'nursery'), ('KG 1', 'kg'), ('Basic 4A', 'primary')]:
+            self.assertEqual(Class.objects.create(name=name, grade_level=1).level, level)
+
+    def test_classes_sort_from_creche_to_jhs(self):
+        Class.objects.create(name='Basic 4A', grade_level=4)
+        Class.objects.create(name='Creche', grade_level=1)
+        Class.objects.create(name='KG 2B', grade_level=2)
+        self.assertEqual([c.name for c in Class.objects.all()], ['Creche', 'KG 2B', 'Basic 4A', 'JHS1A'])
+
+    def test_class_teacher_takes_the_morning_register(self):
+        self.login('teach')
+        url = reverse('class_register', args=[self.klass.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.client.post(url, {'date': '2026-01-12', f'status_{self.student.pk}': 'late',
+                               f'status_{self.other.pk}': 'excused', f'note_{self.other.pk}': 'Hospital visit'})
+        self.client.post(url, {'date': '2026-01-12', f'status_{self.student.pk}': 'present',
+                               f'status_{self.other.pk}': 'excused', f'note_{self.other.pk}': 'Hospital visit'})
+        self.assertEqual(DailyAttendance.objects.count(), 2)
+        self.assertEqual(DailyAttendance.objects.get(student=self.student).status, 'present')
+        self.assertEqual(DailyAttendance.objects.get(student=self.other).note, 'Hospital visit')
+
+    def test_only_the_class_teacher_or_admin_can_take_a_register(self):
+        kg, _, _ = self.make_kg()
+        self.login('teach')  # teaches JHS, not KG 2B
+        self.assertEqual(self.client.get(reverse('class_register', args=[kg.pk])).status_code, 403)
+        self.client.logout()
+        self.login('admin')
+        self.assertEqual(self.client.get(reverse('class_register', args=[kg.pk])).status_code, 200)
+
+    def test_future_registers_cannot_be_saved(self):
+        self.login('teach')
+        future = (timezone.localdate() + datetime.timedelta(days=3)).isoformat()
+        self.client.post(reverse('class_register', args=[self.klass.pk]),
+                         {'date': future, f'status_{self.student.pk}': 'absent'})
+        self.assertFalse(DailyAttendance.objects.exists())
+
+    def test_parents_get_one_message_when_their_child_is_absent(self):
+        self.login('teach')
+        url = reverse('class_register', args=[self.klass.pk])
+        data = {'date': '2026-01-12', 'notify_parents': 'on', f'status_{self.student.pk}': 'absent'}
+        self.client.post(url, data)
+        self.client.post(url, data)  # saving again doesn't send a second message
+        msgs = Message.objects.filter(recipient=self.parent.user)
+        self.assertEqual(msgs.count(), 1)
+        self.assertIn('absent', msgs.get().body)
+
+    def test_no_parent_message_when_box_unticked(self):
+        self.login('teach')
+        self.client.post(reverse('class_register', args=[self.klass.pk]),
+                         {'date': '2026-01-12', f'status_{self.student.pk}': 'absent'})
+        self.assertFalse(Message.objects.filter(recipient=self.parent.user).exists())
+
+    def test_lesson_attendance_starts_from_the_morning_register(self):
+        DailyAttendance.objects.create(student=self.other, class_name=self.klass, date=datetime.date(2026, 1, 12), status='absent')
+        self.login('teach')
+        r = self.client.get(reverse('mark_attendance', args=[self.subject.pk]) + '?date=2026-01-12')
+        rows = {row['student'].pk: row for row in r.context['rows']}
+        self.assertEqual(rows[self.other.pk]['status'], 'absent')
+        self.assertEqual(rows[self.student.pk]['status'], 'present')
+        self.assertEqual(r.context['premarked'], 1)
+
+    def test_skipped_lesson_is_flagged(self):
+        day = datetime.date(2026, 1, 12)
+        DailyAttendance.objects.create(student=self.student, class_name=self.klass, date=day, status='present')
+        self.login('teach')
+        url = reverse('mark_attendance', args=[self.subject.pk])
+        self.client.post(url, {'date': day.isoformat(), f'status_{self.student.pk}': 'absent'})
+        r = self.client.get(url + f'?date={day}')
+        self.assertEqual(r.context['skipped'], 1)
+
+    def test_only_the_subject_teacher_marks_lessons(self):
+        tu = User.objects.create_user('other_t', password=PW, role='teacher', first_name='Yaw', last_name='Ofori')
+        Teacher.objects.create(user=tu, employee_id='T5')
+        verified(tu, 5)
+        self.login('other_t')
+        self.assertEqual(self.client.get(reverse('mark_attendance', args=[self.subject.pk])).status_code, 403)
+        self.client.logout()
+        self.login('admin')  # admin can view but not save
+        url = reverse('mark_attendance', args=[self.subject.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.post(url, {'date': '2026-01-12'}).status_code, 403)
+        self.assertFalse(Attendance.objects.exists())
+
+    def test_lower_school_has_no_lesson_attendance(self):
+        _, _, kg_subject = self.make_kg()
+        self.login('kgteach')
+        r = self.client.get(reverse('mark_attendance', args=[kg_subject.pk]))
+        self.assertRedirects(r, reverse('class_register', args=[kg_subject.class_name_id]), fetch_redirect_response=False)
+
+    def test_attendance_home_lists_registers_and_jhs_lessons(self):
+        kg, _, kg_subject = self.make_kg()
+        self.login('admin')
+        r = self.client.get(reverse('attendance_home'))
+        self.assertContains(r, 'KG 2B')
+        self.assertContains(r, 'JHS1A')
+        r = self.client.get(reverse('attendance_home') + '?mode=subject')
+        self.assertContains(r, 'Maths')
+        self.assertNotContains(r, 'Numeracy')
+
+    def test_percentage_uses_register_and_ignores_excused_days(self):
+        from .views import attendance_pct
+        for d, st in [(12, 'present'), (13, 'late'), (14, 'absent'), (15, 'excused')]:
+            DailyAttendance.objects.create(student=self.student, class_name=self.klass,
+                                           date=datetime.date(2026, 1, d), status=st)
+        self.assertEqual(attendance_pct(self.student), 67)
+
+    def test_parent_sees_register_and_subject_breakdown(self):
+        day = datetime.date(2026, 1, 12)
+        DailyAttendance.objects.create(student=self.student, class_name=self.klass, date=day, status='present')
+        Attendance.objects.create(student=self.student, subject=self.subject, date=day, status='absent')
+        self.login('parent')
+        r = self.client.get(reverse('my_attendance'))
+        self.assertContains(r, 'Lessons by subject')
+        self.assertContains(r, 'Missed lessons')
+
     def test_marking_twice_updates_instead_of_duplicating(self):
         self.login('teach')
         url = f'/subjects/{self.subject.pk}/attendance/'

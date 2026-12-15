@@ -2,26 +2,51 @@
 {% load scadmin %}
 {% block title %}Attendance{% endblock %}
 {% block page_title %}{% if child %}{{ child.user.first_name }}'s attendance{% else %}My attendance{% endif %}{% endblock %}
-{% block page_subtitle %}{% if pct is not None %}{{ pct }}% present overall{% else %}Nothing recorded yet{% endif %}{% endblock %}
+{% block page_subtitle %}{% if pct is not None %}{{ pct }}% in school (morning register){% else %}Nothing recorded yet{% endif %}{% endblock %}
 {% block content %}
 {% include "partials/child_switcher.html" %}
-<section class="grid grid-3 mb">
+<section class="grid grid-4 mb">
   <div class="card stat"><div class="stat-label">Present</div><div class="stat-value">{{ counts.present }}</div></div>
   <div class="card stat"><div class="stat-label">Absent</div><div class="stat-value" style="color:var(--red)">{{ counts.absent }}</div></div>
   <div class="card stat"><div class="stat-label">Late</div><div class="stat-value" style="color:var(--amber)">{{ counts.late }}</div></div>
+  <div class="card stat"><div class="stat-label">Excused</div><div class="stat-value" style="color:var(--blue)">{{ counts.excused }}</div></div>
 </section>
+
+<div class="{% if by_subject %}grid grid-wide{% endif %}">
 <div class="card flush">
+  <div class="card-head"><span class="card-title">Morning register</span></div>
   <table class="table stack-sm">
-    <thead><tr><th>Date</th><th>Subject</th><th>Status</th></tr></thead>
+    <thead><tr><th>Date</th><th>Class</th><th>Status</th><th>Note</th></tr></thead>
     <tbody>{% for a in page %}
-      <tr><td><strong>{{ a.date|date:"D j M Y" }}</strong></td><td data-label="Subject">{{ a.subject.name }}</td>
-        <td data-label="Status"><span class="badge {% if a.status == 'present' %}green{% elif a.status == 'absent' %}red{% else %}gold{% endif %}">{{ a.get_status_display }}</span></td></tr>
-    {% empty %}<tr><td colspan="3" class="empty">{% icon 'check' %}No attendance recorded yet.</td></tr>{% endfor %}</tbody>
+      <tr><td><strong>{{ a.date|date:"D j M Y" }}</strong></td><td data-label="Class">{{ a.class_name }}</td>
+        <td data-label="Status"><span class="badge {% if a.status == 'present' %}green{% elif a.status == 'absent' %}red{% elif a.status == 'late' %}gold{% else %}blue{% endif %}">{{ a.get_status_display }}</span></td>
+        <td data-label="Note" class="muted small">{{ a.note }}</td></tr>
+    {% empty %}<tr><td colspan="4" class="empty">{% icon 'check' %}No attendance recorded yet.</td></tr>{% endfor %}</tbody>
   </table>
   {% if page.has_other_pages %}
   <div class="pagination"><span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span><div class="pages">
     {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}
     {% if page.has_next %}<a class="btn btn-light btn-sm" href="?page={{ page.next_page_number }}">Next</a>{% endif %}</div></div>
   {% endif %}
+</div>
+
+{% if by_subject %}
+<div class="stack">
+  <div class="card">
+    <div class="card-head"><span class="card-title">Lessons by subject</span></div>
+    {% for subject, p in by_subject %}
+    <div class="hbar"><span class="small">{{ subject.name }}</span><span class="track"><span class="{% if p is not None and p < 80 %}low{% endif %}" style="width:{{ p|default:0 }}%"></span></span><span class="val">{% if p is not None %}{{ p }}%{% else %}–{% endif %}</span></div>
+    {% endfor %}
+  </div>
+  {% if missed_lessons %}
+  <div class="card">
+    <div class="card-head"><span class="card-title">Missed lessons</span></div>
+    <ul class="list">{% for a in missed_lessons %}
+      <li><span class="grow"><span class="title">{{ a.subject.name }}</span><br><span class="sub">{{ a.date|date:"D j M" }}{% if a.note %} · {{ a.note }}{% endif %}</span></span><span class="badge red">Absent</span></li>
+    {% endfor %}</ul>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
 </div>
 {% endblock %}

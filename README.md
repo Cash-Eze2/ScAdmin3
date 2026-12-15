@@ -27,7 +27,7 @@ ScAdmin3 is a web-based school administration app built with **Django** and **My
 - View and print **payment receipts** (auto-numbered, e.g. `RCP-20261204-A1B2C3`)
 
 ### 🔐 Accounts & security
-- Role-based access (Admin, Teacher, Student) with a custom user model
+- Role-based access (Admin, Teacher, Accountant, Parent, Student) with a custom user model
 - Each role is sent to its own dashboard after login
 - Password change and profile pages
 - Custom 403 and 404 pages
@@ -159,13 +159,17 @@ Superusers are automatically given the **Admin** role.
 ```bash
 python manage.py seed
 ```
-This creates demo classes (JSS1A, JSS2A), subjects, timetables, attendance, grades and fees, plus these accounts:
+This creates JHS classes (`JHS 1A`, `JHS 2A`) and lower-school classes (`Creche`, `KG 2B`, `Basic 4A`), plus subjects, timetables, attendance, grades and fees.
 
-| Role    | Username     |
-|---------|--------------|
-| Admin   | `demo_admin` |
-| Teacher | `teacher1`   |
-| Student | `student1`   |
+The demo accounts include:
+
+| Role       | Username   |
+|------------|------------|
+| Admin      | `demo_admin` |
+| Accountant | `bursar`   |
+| Teacher    | `teacher1` |
+| Parent     | `parent1`  |
+| Student    | `student1` |
 
 The demo password is printed in the terminal when the seed finishes. Use demo data for local testing only.
 

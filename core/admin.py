@@ -5,20 +5,31 @@ from .models import (
     Enrollment, Attendance, DailyAttendance, Grade,
     FeeStructure, FeePayment, Timetable, AcademicSession,
     Parent, Accountant, SchoolSettings, AuditLog, IdentityVerification,
-    Announcement, Assignment, Submission, Message,
+    Announcement, Assignment, Submission, Message, School, Plan,
 )
 
-admin.site.site_header = 'ScAdmin · Advanced admin'
-admin.site.site_title = 'ScAdmin admin'
-admin.site.index_title = 'Raw data (day-to-day work happens in the main app)'
+# This admin only opens for the platform owner on the main address (see core/admin_site.py)
+# and shows every school's data, so most lists can be filtered by school.
+
+
+@admin.register(Plan)
+class PlanAdmin(admin.ModelAdmin):
+    list_display = ('name', 'code', 'price_term', 'price_year', 'max_pupils', 'is_public')
+
+
+@admin.register(School)
+class SchoolAdmin(admin.ModelAdmin):
+    list_display = ('name', 'slug', 'plan', 'status', 'trial_ends', 'created_at')
+    list_filter = ('status', 'plan')
+    search_fields = ('name', 'slug')
 
 
 # ── User ──────────────────────────────────────────────────
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
     # Columns shown in the user list
-    list_display  = ('username', 'email', 'first_name', 'last_name', 'role', 'is_active')
-    list_filter   = ('role', 'is_active', 'is_staff')
+    list_display  = ('username', 'school', 'email', 'first_name', 'last_name', 'role', 'is_active')
+    list_filter   = ('school', 'role', 'is_active', 'is_staff')
     search_fields = ('username', 'email', 'first_name', 'last_name')
 
     # Add 'role' field to the user edit form

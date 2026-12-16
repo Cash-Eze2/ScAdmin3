@@ -1,0 +1,10 @@
+{% extends "auth_base.html" %}
+{% load scadmin %}
+{% block title %}Account paused{% endblock %}
+{% block claim %}Your records are safe.{% endblock %}
+{% block card %}
+<h1>{{ tenant.name }} is paused</h1>
+<p class="lead">This school's ScAdmin subscription isn't active, so nobody can sign in right now. No data has been deleted.</p>
+<p class="muted">If you run the school, contact ScAdmin support to reactivate it. If you're a parent, teacher or pupil, please speak to the school office.</p>
+{% if request.user.is_authenticated %}<form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn btn-light btn-block">Sign out</button></form>{% endif %}
+{% endblock %}

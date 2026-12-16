@@ -48,7 +48,7 @@
         {% endif %}
         <td class="actions">
           {% if cfg.receipt %}<a href="{% url 'receipt' obj.pk %}" class="link small">Receipt</a>{% endif %}
-          {% if kind == 'students' %}<a href="{% url 'student_report_card' obj.pk %}" class="link small">Report card</a>
+          {% if kind == 'students' %}{% if 'report_cards' in plan_features %}<a href="{% url 'student_report_card' obj.pk %}" class="link small">Report card</a>{% endif %}
             {% if request.user.role == 'admin' %}<a href="{% url 'record_create' 'payments' %}?student={{ obj.pk }}" class="link small">Payment</a>{% endif %}{% endif %}
           <a href="{% url 'record_update' kind obj.pk %}" class="link small">Edit</a>
           <a href="{% url 'record_delete' kind obj.pk %}" class="link-danger small">Delete</a>

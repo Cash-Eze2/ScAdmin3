@@ -45,6 +45,23 @@ def role_required(*roles):
     return decorator
 
 
+def feature_required(feature):
+    """Only on plans that include this feature, e.g. @feature_required('homework')."""
+    def decorator(view):
+        @wraps(view)
+        def wrapper(request, *args, **kwargs):
+            school = getattr(request, 'school', None)
+            if school is not None and not school.has_feature(feature):
+                from .models import FEATURE_LABELS, Plan
+                plans = [p for p in Plan.objects.filter(is_public=True) if p.has(feature)]
+                return render(request, 'tenant/feature_locked.html', {
+                    'feature': FEATURE_LABELS.get(feature, feature), 'plans': plans,
+                }, status=403)
+            return view(request, *args, **kwargs)
+        return wrapper
+    return decorator
+
+
 def current_session_name():
     session = AcademicSession.current()
     return session.name if session else None
@@ -946,6 +963,7 @@ def receipt(request, pk):
 
 
 @role_required('student', 'parent', 'admin')
+@feature_required('report_cards')
 def report_card(request, pk=None):
     student = student_for_request(request, pk)
     session = AcademicSession.current()
@@ -969,6 +987,7 @@ def report_card(request, pk=None):
 #   ASSIGNMENTS & HOMEWORK
 # ══════════════════════════════════════════════════════════
 @role_required('teacher', 'admin')
+@feature_required('homework')
 def assignments(request):
     subjects = subjects_for(request.user)
     items = Assignment.objects.filter(subject__in=subjects).select_related('subject__class_name') \
@@ -977,6 +996,7 @@ def assignments(request):
 
 
 @role_required('teacher', 'admin')
+@feature_required('homework')
 def assignment_new(request):
     subjects = subjects_for(request.user)
     form = AssignmentForm(request.POST or None, request.FILES or None, subjects=subjects)
@@ -992,6 +1012,7 @@ def assignment_new(request):
 
 
 @role_required('teacher', 'admin')
+@feature_required('homework')
 def assignment_detail(request, pk):
     assignment = get_object_or_404(Assignment.objects.select_related('subject__class_name'), pk=pk)
     check_subject_access(request.user, assignment.subject)
@@ -1018,6 +1039,7 @@ def assignment_detail(request, pk):
 
 
 @role_required('student', 'parent')
+@feature_required('homework')
 def homework(request):
     student = student_for_request(request)
     klass = student.current_class
@@ -1028,6 +1050,7 @@ def homework(request):
 
 
 @role_required('student')
+@feature_required('homework')
 def submit_assignment(request, pk):
     student = get_object_or_404(Student, user=request.user)
     assignment = get_object_or_404(Assignment, pk=pk, subject__class_name=student.current_class)

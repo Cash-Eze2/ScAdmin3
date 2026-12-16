@@ -48,3 +48,23 @@ def grade_class(letter):
 def keylabel(value):
     """card_found -> Card found"""
     return str(value).replace('_', ' ').capitalize()
+
+
+@register.filter
+def split_pairs(value):
+    """"1:School,2:Plan" -> [(1, 'School'), (2, 'Plan')] for small step lists in templates."""
+    out = []
+    for part in value.split(','):
+        n, label = part.split(':', 1)
+        out.append((int(n), label))
+    return out
+
+
+@register.filter
+def get_plan(plans, value):
+    """Find the plan behind a radio button's value."""
+    value = str(getattr(value, 'value', value))
+    for plan in plans:
+        if str(plan.pk) == value:
+            return plan
+    return None

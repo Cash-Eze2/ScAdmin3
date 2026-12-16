@@ -76,3 +76,44 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 });
+
+// ── Sign-up: live check of the school web address, and term/year price switch ──
+(function () {
+  var input = document.querySelector('[data-slug]');
+  var status = document.getElementById('slug-status');
+  var summary = document.getElementById('summary-slug');
+  if (input && status) {
+    var timer;
+    input.addEventListener('input', function () {
+      input.value = input.value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+      if (summary) summary.textContent = input.value || 'yourschool';
+      clearTimeout(timer);
+      if (input.value.length < 3) { status.textContent = 'At least 3 characters.'; status.className = 'help'; return; }
+      timer = setTimeout(function () {
+        fetch(status.dataset.checkUrl + '?slug=' + encodeURIComponent(input.value))
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            status.textContent = d.ok ? '✓ ' + d.address + ' is available' : d.message;
+            status.className = 'help ' + (d.ok ? 'ok' : 'bad');
+          }).catch(function () {});
+      }, 350);
+    });
+    var name = document.getElementById('id_name');
+    if (name && !input.value) {
+      name.addEventListener('input', function () {
+        if (input.dataset.touched) return;
+        input.value = name.value.toLowerCase().replace(/\b(school|academy|international|the)\b/g, '')
+          .replace(/[^a-z0-9]/g, '').slice(0, 30);
+        input.dispatchEvent(new Event('input'));
+      });
+      input.addEventListener('keydown', function () { input.dataset.touched = '1'; });
+    }
+  }
+  document.querySelectorAll('.cycle-switch input').forEach(function (r) {
+    r.addEventListener('change', function () {
+      var grid = document.querySelector('.plan-grid');
+      if (grid) grid.dataset.cycle = r.value;
+      document.querySelectorAll('.cycle-switch label').forEach(function (l) { l.classList.toggle('active', l.contains(r) && r.checked); });
+    });
+  });
+}());

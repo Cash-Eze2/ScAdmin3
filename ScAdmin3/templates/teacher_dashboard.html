@@ -37,10 +37,11 @@
 </div>
 
 <section class="grid grid-3 mt">
+{% if 'homework' in plan_features %}
   <a class="card stat" href="{% url 'assignments' %}">
     <div class="stat-label"><span class="stat-icon">{% icon 'clip' 'i-sm' %}</span>Work to mark</div>
     <div class="stat-value">{{ to_mark }}</div><div class="stat-note {% if to_mark %}warn{% endif %}">submission{{ to_mark|pluralize }} waiting</div>
-  </a>
+  </a>{% endif %}
   <a class="card stat" href="{% url 'subjects_overview' %}">
     <div class="stat-label"><span class="stat-icon">{% icon 'book' 'i-sm' %}</span>My subjects</div>
     <div class="stat-value">{{ subject_count }}</div><div class="stat-note">{{ student_count }} students{% if my_class %} · class teacher of {{ my_class }}{% endif %}</div>

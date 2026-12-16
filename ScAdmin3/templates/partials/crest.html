@@ -1,0 +1,1 @@
+{% if tenant.logo %}<span class="crest has-logo"><img src="{{ tenant.logo.url }}" alt=""></span>{% elif request.user.role == 'platform' or not tenant %}<span class="crest">S</span>{% else %}<span class="crest">{{ school.school_name|first|default:"S" }}</span>{% endif %}

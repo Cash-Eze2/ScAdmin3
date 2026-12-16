@@ -1,0 +1,55 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}My profile{% endblock %}
+{% block page_title %}My profile{% endblock %}
+{% block page_subtitle %}{{ request.user.get_role_display }} · {{ request.user.username }}{% endblock %}
+{% block content %}
+<section class="grid grid-wide">
+  <div class="card">
+    <div class="card-title">Your details</div>
+    <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
+      {% include "partials/form_fields.html" %}
+      <div class="form-actions"><button class="btn btn-primary">Save changes</button></div>
+    </form>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <div class="card-head"><span class="card-title">2-step sign-in</span>
+        {% if request.user.two_factor_enabled %}<span class="badge green" style="margin-left:auto">On</span>{% else %}<span class="badge {% if two_factor_required %}red{% else %}muted{% endif %}" style="margin-left:auto">Off</span>{% endif %}</div>
+      {% if request.user.two_factor_enabled %}
+        <p class="small muted">{{ backup_left }} backup code{{ backup_left|pluralize }} left.</p>
+        <div class="form-actions">
+          <form method="post" action="{% url 'backup_codes' %}">{% csrf_token %}<button class="btn btn-light btn-sm">New backup codes</button></form>
+                  </div>
+        {% if not two_factor_required %}
+        <form method="post" action="{% url 'two_factor_disable' %}" class="mt" data-confirm="Turn off 2-step sign-in?">{% csrf_token %}
+          <label for="pw2fa" class="small muted">To turn it off, confirm your password</label>
+          <div class="form-actions" style="margin-top:6px"><input type="password" id="pw2fa" name="password" class="form-control" autocomplete="current-password" required style="max-width:220px">
+          <button class="btn btn-ghost btn-sm">Turn off</button></div>
+        </form>
+        {% endif %}
+        <div>
+        </div>
+      {% else %}
+        <p class="small muted">Add a code from your phone at sign-in so a stolen password isn't enough.</p>
+        <a class="btn btn-primary btn-sm" href="{% url 'two_factor_setup' %}">Set up</a>
+      {% endif %}
+    </div>
+    {% if request.user.role != 'student' %}
+    <div class="card">
+      <div class="card-head"><span class="card-title">Ghana Card</span>
+        {% if verification.status == 'verified' %}<span class="badge green" style="margin-left:auto">{% icon 'verified' 'i-sm' %} Verified</span>
+        {% elif verification %}<span class="badge gold" style="margin-left:auto">{{ verification.get_status_display }}</span>
+        {% else %}<span class="badge muted" style="margin-left:auto">Not submitted</span>{% endif %}</div>
+      {% if verification %}<p class="small muted">{{ verification.masked_number }}</p>{% endif %}
+      {% if verification.status != 'verified' %}<a class="btn btn-light btn-sm" href="{% url 'verify_identity' %}">{% if verification %}View status{% else %}Verify now{% endif %}</a>{% endif %}
+    </div>
+    {% endif %}
+    <div class="card">
+      <div class="card-title">Password</div>
+      <p class="small muted">Forgot it or want a new one? We'll email you a reset link.</p>
+      <a class="btn btn-light btn-sm" href="{% url 'password_reset' %}">Reset password</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

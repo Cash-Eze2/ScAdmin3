@@ -1,0 +1,14 @@
+{% extends "platform/public_base.html" %}
+{% load scadmin %}
+{% block title %}Find your school{% endblock %}
+{% block main %}
+<div class="card pub-narrow">
+  <h1 class="serif">Find your school</h1>
+  <p class="muted">Every school has its own sign-in page, like <strong>accrahills.{{ platform_domain }}</strong>. Type your school's name or address.</p>
+  <form method="get" class="stack">
+    <input class="form-control" name="q" value="{{ q }}" placeholder="Accra Hills Academy or accrahills" autofocus required>
+    <button class="btn btn-primary btn-block">Go to my school's sign-in</button>
+  </form>
+  <p class="small muted mt">Run ScAdmin for many schools? <a class="link" href="{% url 'platform_login' %}">Platform sign-in</a></p>
+</div>
+{% endblock %}

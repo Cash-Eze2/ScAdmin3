@@ -1,0 +1,14 @@
+{% load scadmin %}
+<div class="card">
+  <div class="card-head"><span class="card-title">Announcements</span><a class="link small" href="{% url 'announcements' %}">See all</a></div>
+  <ul class="list">
+    {% for a in announcements %}
+      <li><span class="attn-icon">{% icon 'megaphone' 'i-sm' %}</span>
+        <div class="grow"><div class="title">{{ a.title }}{% if a.pinned %} <span class="badge gold">Pinned</span>{% endif %}</div>
+        <div class="sub">{{ a.body|truncatechars:90 }}</div></div>
+        <span class="small faint nowrap">{{ a.created_at|date:"j M" }}</span></li>
+    {% empty %}
+      <li class="muted">No announcements yet.</li>
+    {% endfor %}
+  </ul>
+</div>

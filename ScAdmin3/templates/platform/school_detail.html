@@ -1,0 +1,45 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}{{ item.name }}{% endblock %}
+{% block page_title %}{{ item.name }}{% endblock %}
+{% block page_subtitle %}<a class="link" href="{{ school_url }}" target="_blank" rel="noopener">{{ item.slug }}.{{ platform_domain }}</a> · joined {{ item.created_at|date:"j M Y" }}{% endblock %}
+{% block top_actions %}<a href="{% url 'platform_home' %}" class="btn btn-ghost">{% icon 'back' 'i-sm' %} All schools</a>{% endblock %}
+{% block content %}
+<section class="grid grid-4">
+  <div class="card stat"><div class="stat-label">Status</div><div class="mt-sm">{% include "platform/status_badge.html" with s=item %}</div><div class="stat-note">since {{ item.status_changed_at|date:"j M Y" }}</div></div>
+  <div class="card stat"><div class="stat-label">Pupils</div><div class="stat-value">{{ usage.pupils }}</div><div class="stat-note">{{ item.plan.pupil_limit_label }}</div></div>
+  <div class="card stat"><div class="stat-label">Staff · Parents</div><div class="stat-value">{{ usage.staff }} · {{ usage.parents }}</div></div>
+  <div class="card stat"><div class="stat-label">Last sign-in</div><div class="stat-value" style="font-size:20px">{{ usage.last_sign_in|timesince|default:"Never" }}{% if usage.last_sign_in %} ago{% endif %}</div></div>
+</section>
+<section class="grid grid-wide mt">
+  <div class="card">
+    <div class="card-title">Account</div>
+    <form method="post" novalidate>{% csrf_token %}
+      <input type="hidden" name="action" value="save">
+      {% include "partials/form_fields.html" %}
+      <div class="form-actions"><button class="btn btn-primary">Save</button></div>
+    </form>
+  </div>
+  <div class="stack">
+    <div class="card">
+      <div class="card-title">Quick actions</div>
+      <form method="post" class="stack">{% csrf_token %}
+        <button name="action" value="extend" class="btn btn-light btn-block">{% icon 'clock' 'i-sm' %} Extend trial by 14 days</button>
+        {% if item.status == 'suspended' %}
+        <button name="action" value="reactivate" class="btn btn-primary btn-block">Reactivate school</button>
+        {% else %}
+        <button name="action" value="suspend" class="btn btn-danger btn-block" data-confirm="Suspend {{ item.name }}? Nobody there can sign in until you reactivate it. No data is deleted.">Suspend school</button>
+        {% endif %}
+      </form>
+    </div>
+    <div class="card">
+      <div class="card-title">School admins</div>
+      <ul class="list">{% for u in usage.admins %}<li><span class="avatar sm">{{ u.initials }}</span><div class="grow"><div class="title">{{ u.display_name }}</div><div class="sub">{{ u.email|default:u.username }}</div></div></li>{% empty %}<li class="muted">No admins.</li>{% endfor %}</ul>
+    </div>
+    <div class="card">
+      <div class="card-title">Recent activity</div>
+      <ul class="list">{% for log in log %}<li><div class="grow"><div class="title">{{ log.action }}</div><div class="sub">{{ log.actor.display_name|default:"—" }} · {{ log.created_at|date:"j M, H:i" }}</div></div></li>{% empty %}<li class="muted">Nothing yet.</li>{% endfor %}</ul>
+    </div>
+  </div>
+</section>
+{% endblock %}

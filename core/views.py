@@ -1,236 +1,1461 @@
-from django.shortcuts import render, redirect
-from django.contrib.auth import authenticate, login, logout
+import csv
+from datetime import timedelta
+from functools import wraps
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
+from django.db.models import Avg, Count, Q, Sum
+from django.http import FileResponse, Http404, HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from .models import Student, Teacher, Class, Subject, Attendance, Grade, FeePayment, FeeStructure, Timetable
+from django.views.decorators.http import require_POST
+
+from .models import (
+    User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
+    FeePayment, FeeStructure, Timetable, AcademicSession, SchoolSettings, AuditLog,
+    IdentityVerification, Announcement, Assignment, Submission, Message,
+)
+from .forms import (
+    StudentForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
+    FeeStructureForm, FeePaymentForm, TimetableForm, AcademicSessionForm, ProfileForm,
+    SchoolSettingsForm, IdentityForm, RejectForm, AnnouncementForm, AssignmentForm,
+    SubmissionForm, MessageForm, MessageEditForm,
+)
+from .identity import run_check
+from .security import audit, id_verification_required, two_factor_required
+# Re-exported so existing imports (and urls.py) keep working
+from .auth_views import redirect_by_role, user_login, user_logout  # noqa: F401
 
 
-# ── Login ─────────────────────────────────────────────────
-def user_login(request):
-    if request.user.is_authenticated:
-        return redirect_by_role(request.user)
+# ══════════════════════════════════════════════════════════
+#   HELPERS
+# ══════════════════════════════════════════════════════════
+def role_required(*roles):
+    """Like @login_required, but also checks the user's role."""
+    def decorator(view):
+        @wraps(view)
+        @login_required
+        def wrapper(request, *args, **kwargs):
+            if request.user.role not in roles:
+                raise PermissionDenied
+            return view(request, *args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def feature_required(feature):
+    """Only on plans that include this feature, e.g. @feature_required('homework')."""
+    def decorator(view):
+        @wraps(view)
+        def wrapper(request, *args, **kwargs):
+            school = getattr(request, 'school', None)
+            if school is not None and not school.has_feature(feature):
+                from .models import FEATURE_LABELS, Plan
+                plans = [p for p in Plan.objects.filter(is_public=True) if p.has(feature)]
+                return render(request, 'tenant/feature_locked.html', {
+                    'feature': FEATURE_LABELS.get(feature, feature), 'plans': plans,
+                }, status=403)
+            return view(request, *args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def current_session_name():
+    session = AcademicSession.current()
+    return session.name if session else None
+
+
+def latest_enrollment(student):
+    return student.current_enrollment if student else None
+
+
+def class_students(class_obj):
+    """Students enrolled in a class for the current session."""
+    qs = Student.objects.filter(enrollment__class_name=class_obj).select_related('user')
+    session = current_session_name()
+    if session:
+        qs = qs.filter(enrollment__session=session)
+    return qs.distinct().order_by('user__last_name', 'user__first_name')
+
+
+def fee_summary(student):
+    """(total owed, total paid, balance) for the student's current class."""
+    enrollment = latest_enrollment(student)
+    if not enrollment:
+        return 0, 0, 0
+    total = FeeStructure.objects.filter(class_name=enrollment.class_name).aggregate(t=Sum('amount'))['t'] or 0
+    paid = FeePayment.objects.filter(
+        student=student, fee_structure__class_name=enrollment.class_name
+    ).aggregate(t=Sum('amount_paid'))['t'] or 0
+    return total, paid, total - paid
+
+
+ATTENDED = ('present', 'late')
+
+
+def rate(qs):
+    """% of records where the student was in school (present or late). Excused days don't count against them."""
+    counted = qs.exclude(status='excused')
+    total = counted.count()
+    return round(counted.filter(status__in=ATTENDED).count() / total * 100) if total else None
+
+
+def attendance_pct(student, since=None):
+    """Attendance % from the daily morning register."""
+    records = DailyAttendance.objects.filter(student=student)
+    if since:
+        records = records.filter(date__gte=since)
+    return rate(records)
+
+
+def subject_attendance(student, since=None):
+    """[(subject, %)] lesson attendance per subject, for JHS students."""
+    records = Attendance.objects.filter(student=student)
+    if since:
+        records = records.filter(date__gte=since)
+    rows = []
+    for subject in Subject.objects.filter(pk__in=records.values('subject')).order_by('name'):
+        rows.append((subject, rate(records.filter(subject=subject))))
+    return rows
+
+
+def sort_classes(classes):
+    return sorted(classes, key=lambda c: c.sort_key)
+
+
+def average_score(student, term=None):
+    qs = Grade.objects.filter(student=student)
+    if term:
+        qs = qs.filter(term=term)
+    avg = qs.aggregate(a=Avg('score'))['a']
+    return round(float(avg), 1) if avg is not None else None
+
+
+def class_position(student, term):
+    """1-based rank of the student's average within their class for a term, and the class size."""
+    klass = student.current_class
+    if not klass:
+        return None, None
+    averages = (Grade.objects.filter(student__in=class_students(klass), term=term)
+                .values('student').annotate(a=Avg('score')).order_by('-a'))
+    ranked = [row['student'] for row in averages]
+    if student.pk not in ranked:
+        return None, len(ranked)
+    return ranked.index(student.pk) + 1, len(ranked)
+
+
+def current_term():
+    session = AcademicSession.current()
+    return session.current_term if session else 'term1'
+
+
+def school_days(count, end=None):
+    """The last `count` weekdays up to and including `end` (today)."""
+    day, days = end or timezone.localdate(), []
+    while len(days) < count:
+        if day.weekday() < 5:
+            days.append(day)
+        day -= timedelta(days=1)
+    return list(reversed(days))
+
+
+def children_of(user):
+    parent = Parent.objects.filter(user=user).first()
+    return parent.children.select_related('user').order_by('user__first_name') if parent else Student.objects.none()
+
+
+def selected_child(request):
+    """The child a parent is looking at. ?child=<id> switches and remembers it."""
+    kids = children_of(request.user)
+    wanted = request.GET.get('child') or request.session.get('child_id')
+    child = kids.filter(pk=wanted).first() if wanted else None
+    child = child or kids.first()
+    if child:
+        request.session['child_id'] = child.pk
+    return child, kids
+
+
+def student_for_request(request, pk=None):
+    """The student whose records are being shown, checked against who's asking."""
+    user = request.user
+    if user.role == 'student':
+        return get_object_or_404(Student, user=user)
+    if user.role == 'parent':
+        child, kids = selected_child(request)
+        if pk:
+            child = get_object_or_404(kids, pk=pk)
+        if not child:
+            raise Http404("No children are linked to your account yet.")
+        return child
+    if user.role in ('admin', 'accountant') and pk:
+        return get_object_or_404(Student, pk=pk)
+    raise PermissionDenied
+
+
+def dashboard_announcements(user, n=3):
+    return Announcement.for_user(user).select_related('author')[:n]
+
+
+# ══════════════════════════════════════════════════════════
+#   DASHBOARDS
+# ══════════════════════════════════════════════════════════
+def fee_totals():
+    session = current_session_name()
+    enrolled = Enrollment.objects.filter(session=session) if session else Enrollment.objects.all()
+    counts = dict(enrolled.values('class_name').annotate(n=Count('id')).values_list('class_name', 'n'))
+    expected = sum(fs.amount * counts.get(fs.class_name_id, 0) for fs in FeeStructure.objects.all())
+    collected = FeePayment.objects.aggregate(t=Sum('amount_paid'))['t'] or 0
+    owing = [s for s in Student.objects.all() if fee_summary(s)[2] > 0]
+    return {
+        'expected': expected, 'collected': collected, 'outstanding': max(expected - collected, 0),
+        'pct': round(collected / expected * 100) if expected else 0, 'owing_count': len(owing),
+    }
+
+
+def week_attendance(students=None):
+    """Present % for each of the last 5 school days."""
+    bars = []
+    for day in school_days(5):
+        qs = DailyAttendance.objects.filter(date=day)
+        if students is not None:
+            qs = qs.filter(student__in=students)
+        pct = rate(qs)
+        bars.append({'label': day.strftime('%a'), 'pct': pct, 'height': pct or 0})
+    return bars
+
+
+@role_required('admin')
+def admin_dashboard(request):
+    today = timezone.localdate()
+    fees = fee_totals()
+    present_pct = rate(DailyAttendance.objects.filter(date=today))
+    registers_missing = [c for c in Class.objects.all()
+                         if class_students(c).exists() and not DailyAttendance.objects.filter(class_name=c, date=today).exists()]
+
+    two_weeks = today - timedelta(days=14)
+    chronic = (DailyAttendance.objects.filter(date__gte=two_weeks, status='absent')
+               .values('student').annotate(n=Count('date', distinct=True)).filter(n__gte=3).count())
+    unverified_staff = User.objects.filter(role__in=User.STAFF_ROLES, is_superuser=False).exclude(
+        identity__status=IdentityVerification.VERIFIED).count()
+    locked = User.objects.filter(locked_until__gt=timezone.now()).count()
+    reviews = IdentityVerification.objects.filter(status=IdentityVerification.REVIEW).count()
+
+    attention = []
+    if reviews:
+        attention.append(('shield', f"{reviews} Ghana Card check(s) need your review", 'identity_queue', None))
+    if registers_missing and today.weekday() < 5:
+        attention.append(('check', f"{len(registers_missing)} class register(s) not taken yet today", 'attendance_home', None))
+    if chronic:
+        attention.append(('alert', f"{chronic} student(s) absent 3+ days in the last 2 weeks", 'reports', None))
+    if fees['owing_count']:
+        attention.append(('wallet', f"{fees['owing_count']} student(s) with unpaid fee balances", 'reports', 'owing'))
+    if unverified_staff:
+        attention.append(('user', f"{unverified_staff} staff member(s) not yet verified", 'identity_queue', None))
+    if locked:
+        attention.append(('lock', f"{locked} account(s) locked after failed sign-ins", 'security_settings', None))
+
+    return render(request, 'admin_dashboard.html', {
+        'fees': fees,
+        'total_students': Student.objects.count(),
+        'total_teachers': Teacher.objects.count(),
+        'total_classes': Class.objects.count(),
+        'new_this_term': Student.objects.filter(date_admitted__gte=today - timedelta(days=90)).count(),
+        'present_pct': present_pct,
+        'week': week_attendance(),
+        'attention': attention,
+        'recent_payments': FeePayment.objects.select_related('student__user', 'fee_structure__class_name').order_by('-date', '-id')[:5],
+        'announcements': dashboard_announcements(request.user),
+        'session': AcademicSession.current(),
+    })
+
+
+@role_required('teacher')
+def teacher_dashboard(request):
+    today = timezone.localdate()
+    teacher = Teacher.objects.filter(user=request.user).first()
+    subjects = Subject.objects.filter(teacher=teacher).select_related('class_name') if teacher else Subject.objects.none()
+
+    lessons = []
+    if teacher:
+        for lesson in Timetable.objects.filter(subject__teacher=teacher, day=today.strftime('%A').lower()) \
+                .select_related('subject', 'class_name').order_by('start_time'):
+            lesson.needs_register = lesson.class_name.is_jhs
+            lesson.marked = Attendance.objects.filter(subject=lesson.subject, date=today).exists()
+            lessons.append(lesson)
+
+    my_class = Class.objects.filter(class_teacher=teacher).first() if teacher else None
+    taught = [s.class_name for s in subjects] + ([my_class] if my_class else [])
+    students = Student.objects.filter(enrollment__class_name__in=taught).distinct()
+    if current_session_name():
+        students = students.filter(enrollment__session=current_session_name())
+    since = today - timedelta(days=30)
+    at_risk = []
+    for st in students.select_related('user'):
+        att = attendance_pct(st, since)
+        avg = Grade.objects.filter(student=st, subject__in=subjects).aggregate(a=Avg('score'))['a']
+        reasons = []
+        if att is not None and att < 80:
+            reasons.append(f"attendance {att}%")
+        if avg is not None and avg < 50:
+            reasons.append(f"average {round(float(avg))}%")
+        if reasons:
+            at_risk.append((st, ', '.join(reasons)))
+
+    performance = []
+    for s in subjects:
+        avg = Grade.objects.filter(subject=s, term=current_term()).aggregate(a=Avg('score'))['a']
+        performance.append({'label': f"{s.name} · {s.class_name}", 'pct': round(float(avg)) if avg is not None else None})
+
+    register_taken = bool(my_class) and DailyAttendance.objects.filter(class_name=my_class, date=today).exists()
+    return render(request, 'teacher_dashboard.html', {
+        'teacher': teacher, 'lessons': lessons, 'my_class': my_class, 'register_taken': register_taken,
+        'subject_count': subjects.count(), 'student_count': students.count(),
+        'to_mark': Submission.objects.filter(assignment__subject__in=subjects, score__isnull=True).count(),
+        'at_risk': at_risk[:6], 'performance': performance,
+        'announcements': dashboard_announcements(request.user),
+    })
+
+
+def upcoming_lesson(klass):
+    """Today's next lesson, or the first lesson of the next school day."""
+    now = timezone.localtime()
+    day = now.date()
+    for offset in range(0, 7):
+        d = day + timedelta(days=offset)
+        if d.weekday() > 4:
+            continue
+        qs = Timetable.objects.filter(class_name=klass, day=d.strftime('%A').lower()) \
+            .select_related('subject__teacher__user').order_by('start_time')
+        if offset == 0:
+            qs = qs.filter(start_time__gte=now.time())
+        lesson = qs.first()
+        if lesson:
+            return lesson, d
+    return None, None
+
+
+def student_snapshot(student):
+    term = current_term()
+    klass = student.current_class
+    total, paid, balance = fee_summary(student)
+    position, class_size = class_position(student, term)
+    grades = Grade.objects.filter(student=student, term=term).select_related('subject')
+    best = max(grades, key=lambda g: g.score, default=None)
+    homework = []
+    if klass:
+        submitted = set(Submission.objects.filter(student=student).values_list('assignment_id', flat=True))
+        for a in Assignment.objects.filter(subject__class_name=klass, due_date__gte=timezone.localdate() - timedelta(days=7)) \
+                .select_related('subject').order_by('due_date')[:5]:
+            a.done = a.pk in submitted
+            homework.append(a)
+    return {
+        'klass': klass, 'term_label': dict(Grade.TERMS)[term],
+        'total_fee': total, 'amount_paid': paid, 'fee_balance': balance,
+        'fee_pct': round(paid / total * 100) if total else 0,
+        'attendance_pct': attendance_pct(student), 'average': average_score(student, term),
+        'position': position, 'class_size': class_size, 'best': best,
+        'recent_grades': Grade.objects.filter(student=student).select_related('subject').order_by('-id')[:4],
+        'homework': homework,
+        'today_status': DailyAttendance.objects.filter(student=student, date=timezone.localdate()).values_list('status', flat=True).first(),
+    }
+
+
+@role_required('student')
+def student_dashboard(request):
+    student = Student.objects.filter(user=request.user).first()
+    ctx = {'student_profile': student, 'announcements': dashboard_announcements(request.user),
+           'today': timezone.localdate()}
+    if student:
+        ctx.update(student_snapshot(student))
+        if ctx['klass']:
+            ctx['next_lesson'], ctx['next_day'] = upcoming_lesson(ctx['klass'])
+    return render(request, 'student_dashboard.html', ctx)
+
+
+@role_required('parent')
+def parent_dashboard(request):
+    child, kids = selected_child(request)
+    ctx = {'child': child, 'kids': kids, 'announcements': dashboard_announcements(request.user)}
+    if child:
+        ctx.update(student_snapshot(child))
+        klass = ctx['klass']
+        ctx['class_teacher'] = klass.class_teacher if klass else None
+    return render(request, 'parent_dashboard.html', ctx)
+
+
+@role_required('admin', 'accountant')
+def fees_overview(request):
+    by_class = []
+    session = current_session_name()
+    for klass in Class.objects.order_by('grade_level', 'name'):
+        n = Enrollment.objects.filter(class_name=klass, **({'session': session} if session else {})).count()
+        expected = (FeeStructure.objects.filter(class_name=klass).aggregate(t=Sum('amount'))['t'] or 0) * n
+        collected = FeePayment.objects.filter(fee_structure__class_name=klass).aggregate(t=Sum('amount_paid'))['t'] or 0
+        if expected:
+            by_class.append({'label': klass.name, 'pct': round(collected / expected * 100)})
+    return render(request, 'fees_overview.html', {
+        'fees': fee_totals(), 'by_class': by_class,
+        'payments': FeePayment.objects.select_related('student__user', 'fee_structure__class_name', 'recorded_by')
+                                      .order_by('-date', '-id')[:12],
+        'announcements': dashboard_announcements(request.user, 2),
+    })
+
+
+# ══════════════════════════════════════════════════════════
+#   MANAGEMENT PAGES: one set of views for every record type
+# ══════════════════════════════════════════════════════════
+def resolve(obj, path):
+    """Follow 'user.get_full_name' style paths and return a display value."""
+    for part in path.split('.'):
+        if obj is None:
+            return ''
+        display = getattr(obj, f'get_{part}_display', None)
+        obj = display() if display else getattr(obj, part, '')
+        if callable(obj) and not hasattr(obj, 'all'):
+            obj = obj()
+    if hasattr(obj, 'all'):        # many-to-many
+        return ', '.join(str(o.user.display_name if hasattr(o, 'user') else o) for o in obj.all())
+    if isinstance(obj, bool):
+        return 'Yes' if obj else 'No'
+    return '' if obj is None else obj
+
+
+PERSON = {'delete_user': True, 'person': True}
+RECORDS = {
+    'students': {
+        **PERSON, 'model': Student, 'form': StudentForm, 'title': 'Students', 'singular': 'student',
+        'columns': [('Name', 'user.display_name'), ('Admission No.', 'admission_number'),
+                    ('Class', 'current_class'), ('Guardian', 'guardian_name'), ('Guardian phone', 'guardian_phone')],
+        'search': ['user__first_name', 'user__last_name', 'user__username', 'admission_number'],
+        'order': ['user__last_name', 'user__first_name'], 'class_filter': 'enrollment__class_name',
+    },
+    'teachers': {
+        **PERSON, 'model': Teacher, 'form': TeacherForm, 'title': 'Teachers', 'singular': 'teacher',
+        'columns': [('Name', 'user.display_name'), ('Employee ID', 'employee_id'),
+                    ('Qualification', 'qualification'), ('Phone', 'user.phone_number')],
+        'search': ['user__first_name', 'user__last_name', 'user__username', 'employee_id'],
+        'order': ['user__last_name', 'user__first_name'], 'show_id': True,
+    },
+    'accountants': {
+        **PERSON, 'model': Accountant, 'form': AccountantForm, 'title': 'Accountants', 'singular': 'accountant',
+        'columns': [('Name', 'user.display_name'), ('Employee ID', 'employee_id'), ('Phone', 'user.phone_number')],
+        'search': ['user__first_name', 'user__last_name', 'employee_id'],
+        'order': ['user__last_name'], 'show_id': True,
+    },
+    'parents': {
+        **PERSON, 'model': Parent, 'form': ParentForm, 'title': 'Parents & guardians', 'singular': 'parent',
+        'columns': [('Name', 'user.display_name'), ('Relationship', 'relationship'),
+                    ('Children', 'children'), ('Phone', 'user.phone_number')],
+        'search': ['user__first_name', 'user__last_name', 'user__phone_number'],
+        'order': ['user__last_name'], 'show_id': True,
+    },
+    'classes': {
+        'model': Class, 'form': ClassForm, 'title': 'Classes', 'singular': 'class',
+        'columns': [('Name', 'name'), ('Level', 'level'), ('Year', 'grade_level'), ('Class teacher', 'class_teacher')],
+        'search': ['name'], 'order': [],
+    },
+    'subjects': {
+        'model': Subject, 'form': SubjectForm, 'title': 'Subjects', 'singular': 'subject',
+        'columns': [('Name', 'name'), ('Code', 'code'), ('Class', 'class_name'), ('Teacher', 'teacher')],
+        'search': ['name', 'code'], 'order': ['class_name__name', 'name'], 'class_filter': 'class_name',
+    },
+    'enrollments': {
+        'model': Enrollment, 'form': EnrollmentForm, 'title': 'Enrollments', 'singular': 'enrollment',
+        'columns': [('Student', 'student.user.display_name'), ('Class', 'class_name'),
+                    ('Session', 'session'), ('Date enrolled', 'date_enrolled')],
+        'search': ['student__user__first_name', 'student__user__last_name', 'class_name__name', 'session'],
+        'order': ['-session', 'class_name__name'], 'class_filter': 'class_name',
+    },
+    'fee-structures': {
+        'model': FeeStructure, 'form': FeeStructureForm, 'title': 'Fee structures', 'singular': 'fee',
+        'columns': [('Class', 'class_name'), ('Term', 'term'), ('Amount', 'amount'), ('Description', 'description')],
+        'search': ['class_name__name'], 'order': ['class_name__name', 'term'], 'money': ['Amount'],
+        'roles': ('admin', 'accountant'), 'class_filter': 'class_name',
+    },
+    'payments': {
+        'model': FeePayment, 'form': FeePaymentForm, 'title': 'Fee payments', 'singular': 'payment',
+        'columns': [('Receipt', 'receipt_number'), ('Student', 'student.user.display_name'),
+                    ('Fee', 'fee_structure'), ('Amount paid', 'amount_paid'), ('Method', 'method'), ('Date', 'date')],
+        'search': ['receipt_number', 'reference', 'student__user__first_name', 'student__user__last_name'],
+        'order': ['-date', '-id'], 'receipt': True, 'money': ['Amount paid'],
+        'roles': ('admin', 'accountant'), 'class_filter': 'fee_structure__class_name',
+    },
+    'timetable': {
+        'model': Timetable, 'form': TimetableForm, 'title': 'Timetable', 'singular': 'lesson',
+        'columns': [('Class', 'class_name'), ('Day', 'day'), ('Start', 'start_time'),
+                    ('End', 'end_time'), ('Subject', 'subject.name')],
+        'search': ['class_name__name', 'subject__name'], 'order': ['class_name__name', 'day', 'start_time'],
+        'class_filter': 'class_name',
+    },
+    'sessions': {
+        'model': AcademicSession, 'form': AcademicSessionForm, 'title': 'Academic sessions',
+        'singular': 'session',
+        'columns': [('Session', 'name'), ('Current term', 'current_term'), ('Current?', 'is_current')],
+        'search': ['name'], 'order': ['-name'],
+    },
+}
+
+
+def get_record_config(request, kind):
+    if kind not in RECORDS:
+        raise Http404("Unknown record type")
+    cfg = RECORDS[kind]
+    if request.user.role not in cfg.get('roles', ('admin',)):
+        raise PermissionDenied
+    return cfg
+
+
+@login_required
+def record_list(request, kind):
+    cfg = get_record_config(request, kind)
+    qs = cfg['model'].objects.all()
+    if cfg['order']:
+        qs = qs.order_by(*cfg['order'])
+    if cfg.get('person'):
+        qs = qs.select_related('user', 'user__identity')
+    q = request.GET.get('q', '').strip()
+    if q:
+        condition = Q()
+        for field in cfg['search']:
+            condition |= Q(**{f'{field}__icontains': q})
+        qs = qs.filter(condition)
+    class_id = request.GET.get('class', '')
+    if class_id and cfg.get('class_filter'):
+        qs = qs.filter(**{cfg['class_filter']: class_id}).distinct()
+
+    headers = [label for label, _ in cfg['columns']]
+    if request.GET.get('export') == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = f'attachment; filename="{kind}.csv"'
+        writer = csv.writer(response)
+        writer.writerow(headers)
+        for obj in qs:
+            writer.writerow([resolve(obj, path) for _, path in cfg['columns']])
+        audit(request, 'Exported CSV', cfg['title'])
+        return response
+
+    page = Paginator(qs, 25).get_page(request.GET.get('page'))
+    money = set(cfg.get('money', []))
+    rows = [(obj, [(label, resolve(obj, path), label in money) for label, path in cfg['columns']]) for obj in page]
+    return render(request, 'record_list.html', {
+        'cfg': cfg, 'kind': kind, 'headers': headers, 'rows': rows, 'page': page, 'q': q,
+        'classes': Class.objects.all() if cfg.get('class_filter') else None,
+        'class_id': class_id,
+    })
+
+
+@login_required
+def record_form(request, kind, pk=None):
+    cfg = get_record_config(request, kind)
+    instance = get_object_or_404(cfg['model'], pk=pk) if pk else None
+    form = cfg['form'](request.POST or None, request.FILES or None, instance=instance)
+    if kind == 'payments' and not pk and request.GET.get('student'):
+        form.initial['student'] = request.GET['student']
+    if request.method == 'POST' and form.is_valid():
+        if kind == 'payments' and not pk:
+            form.instance.recorded_by = request.user
+        obj = form.save()
+        audit(request, f"{'Edited' if pk else 'Added'} {cfg['singular']}", str(obj))
+        messages.success(request, f"{cfg['singular'].capitalize()} saved.")
+        if cfg.get('receipt') and not pk:
+            return redirect('receipt', pk=obj.pk)
+        return redirect('record_list', kind=kind)
+    return render(request, 'record_form.html', {
+        'form': form, 'title': f"{'Edit' if pk else 'Add'} {cfg['singular']}",
+        'subtitle': cfg['title'], 'cancel_url': f"/manage/{kind}/",
+    })
+
+
+@login_required
+def record_delete(request, kind, pk):
+    cfg = get_record_config(request, kind)
+    obj = get_object_or_404(cfg['model'], pk=pk)
+    if request.method == 'POST':
+        label = str(obj)
+        if cfg.get('delete_user'):
+            obj.user.delete()
+        else:
+            obj.delete()
+        audit(request, f"Deleted {cfg['singular']}", label, 'warning')
+        messages.success(request, f"{cfg['singular'].capitalize()} deleted.")
+        return redirect('record_list', kind=kind)
+    return render(request, 'record_confirm_delete.html', {'object': obj, 'cfg': cfg, 'kind': kind})
+
+
+# ══════════════════════════════════════════════════════════
+#   ATTENDANCE & GRADES (teacher, admin)
+# ══════════════════════════════════════════════════════════
+def subjects_for(user):
+    qs = Subject.objects.select_related('class_name', 'teacher__user').order_by('class_name__name', 'name')
+    if user.role == 'teacher':
+        return qs.filter(teacher__user=user)
+    if user.role == 'student':
+        student = Student.objects.filter(user=user).first()
+        klass = student.current_class if student else None
+        return qs.filter(class_name=klass) if klass else qs.none()
+    return qs
+
+
+def check_subject_access(user, subject):
+    if user.role == 'teacher' and (not subject.teacher or subject.teacher.user_id != user.id):
+        raise PermissionDenied
+
+
+@role_required('admin', 'teacher')
+def subjects_overview(request):
+    today = timezone.localdate()
+    subjects = list(subjects_for(request.user))
+    for s in subjects:
+        s.student_count = class_students(s.class_name).count()
+        s.takes_attendance = s.class_name.is_jhs
+        s.marked_today = s.takes_attendance and Attendance.objects.filter(subject=s, date=today).exists()
+    subjects.sort(key=lambda s: (s.class_name.sort_key, s.name))
+    return render(request, 'subjects_overview.html', {'subjects': subjects})
+
+
+# ── Attendance ────────────────────────────────────────────
+def parse_date(value):
+    from datetime import date as _date
+    try:
+        return _date.fromisoformat(value) if value else timezone.localdate()
+    except ValueError:
+        return timezone.localdate()
+
+
+def can_mark_register(user, klass):
+    """Admins, and the class teacher of that class, take the morning register."""
+    return user.role == 'admin' or (klass.class_teacher_id and klass.class_teacher.user_id == user.id)
+
+
+def can_mark_lesson(user, subject):
+    """Only the subject's own teacher marks lesson attendance (admins can view it)."""
+    return user.role == 'teacher' and bool(subject.teacher_id) and subject.teacher.user_id == user.id
+
+
+def notify_parents_of_absence(request, student, klass, day, note=''):
+    """In-app message to every parent linked to an absent child."""
+    sent = 0
+    for parent in student.parents.select_related('user'):
+        body = (f"{student.user.display_name} was marked absent at the morning register for {klass} "
+                f"on {day:%A %d %B %Y}.")
+        if note:
+            body += f"\n\nNote from school: {note}"
+        body += "\n\nIf you know why, please reply to this message so the class teacher can update the register."
+        Message.objects.create(sender=request.user, recipient=parent.user,
+                               subject=f"Absence: {student.user.first_name} · {day:%d %b}", body=body)
+        sent += 1
+    return sent
+
+
+def read_register(request, students, model):
+    """Pull status + note for each student out of the posted form."""
+    valid = dict(model.STATUS)
+    rows = {}
+    for st in students:
+        status = request.POST.get(f'status_{st.pk}', 'present')
+        rows[st.pk] = (status if status in valid else 'present',
+                       request.POST.get(f'note_{st.pk}', '').strip()[:120])
+    return rows
+
+
+@role_required('admin', 'teacher')
+def attendance_home(request):
+    """Pick a class register (all levels) or, for JHS, a subject lesson."""
+    user = request.user
+    day = parse_date(request.GET.get('date'))
+    mode = 'subject' if request.GET.get('mode') == 'subject' else 'class'
+    teacher = Teacher.objects.filter(user=user).first()
+
+    classes = Class.objects.select_related('class_teacher__user')
+    if user.role == 'teacher':
+        classes = classes.filter(class_teacher=teacher) if teacher else classes.none()
+    taken = set(DailyAttendance.objects.filter(date=day).values_list('class_name_id', flat=True).distinct())
+    registers = []
+    for c in sort_classes(classes):
+        c.pupils = class_students(c).count()
+        c.taken = c.pk in taken
+        if c.taken:
+            qs = DailyAttendance.objects.filter(class_name=c, date=day)
+            c.absent = qs.filter(status='absent').count()
+            c.pct = rate(qs)
+        registers.append(c)
+
+    lessons = Subject.objects.filter(class_name__level='jhs').select_related('class_name', 'teacher__user')
+    if user.role == 'teacher':
+        lessons = lessons.filter(teacher=teacher) if teacher else lessons.none()
+    marked = set(Attendance.objects.filter(date=day).values_list('subject_id', flat=True).distinct())
+    lessons = sorted(lessons, key=lambda s: (s.class_name.sort_key, s.name))
+    weekday = day.strftime('%A').lower()
+    for s in lessons:
+        s.taken = s.pk in marked
+        s.period = Timetable.objects.filter(subject=s, day=weekday).order_by('start_time').first()
+
+    # Admin's school-wide view: register completion per level
+    levels = []
+    if user.role == 'admin':
+        for key, label in Class.LEVELS:
+            group = [c for c in registers if c.level == key and c.pupils]
+            if group:
+                levels.append({'label': label, 'done': sum(1 for c in group if c.taken), 'total': len(group)})
+
+    return render(request, 'attendance_home.html', {
+        'mode': mode, 'day': day, 'registers': registers, 'lessons': lessons, 'levels': levels,
+        'is_today': day == timezone.localdate(),
+    })
+
+
+@role_required('admin', 'teacher')
+def class_register(request, class_id):
+    """Daily morning register for one class, any level from Creche to JHS 3."""
+    klass = get_object_or_404(Class.objects.select_related('class_teacher__user'), pk=class_id)
+    if not can_mark_register(request.user, klass):
+        raise PermissionDenied
+    day = parse_date(request.POST.get('date') or request.GET.get('date'))
+    students = list(class_students(klass))
 
     if request.method == 'POST':
-        username = request.POST.get('username')
-        password = request.POST.get('password')
-        user = authenticate(request, username=username, password=password)
+        if day > timezone.localdate():
+            messages.error(request, "You can't take a register for a future date.")
+            return redirect(f"{request.path}?date={day}")
+        posted = read_register(request, students, DailyAttendance)
+        before = dict(DailyAttendance.objects.filter(class_name=klass, date=day).values_list('student_id', 'status'))
+        notify = request.POST.get('notify_parents') == 'on'
+        told = 0
+        for st in students:
+            status, note = posted[st.pk]
+            DailyAttendance.objects.update_or_create(
+                student=st, date=day,
+                defaults={'class_name': klass, 'status': status, 'note': note, 'marked_by': request.user})
+            if notify and status == 'absent' and before.get(st.pk) != 'absent':
+                told += notify_parents_of_absence(request, st, klass, day, note)
+        audit(request, 'Took class register', f"{klass} · {day} · {sum(1 for v in posted.values() if v[0] == 'absent')} absent")
+        msg = f"Register saved for {klass} on {day:%a %d %b}."
+        if told:
+            msg += f" {told} parent{'s' if told != 1 else ''} told about absences."
+        messages.success(request, msg)
+        return redirect(f"{request.path}?date={day}")
 
-        if user is not None:
-            login(request, user)
-            return redirect_by_role(user)
+    existing = {a.student_id: a for a in DailyAttendance.objects.filter(class_name=klass, date=day)}
+    recent_days = school_days(5, day - timedelta(days=1))
+    history = {}
+    for a in DailyAttendance.objects.filter(student__in=students, date__in=recent_days):
+        history.setdefault(a.student_id, {})[a.date] = a.status
+    rows = []
+    for st in students:
+        rec = existing.get(st.pk)
+        rows.append({'student': st, 'status': rec.status if rec else 'present', 'note': rec.note if rec else '',
+                     'recent': [history.get(st.pk, {}).get(d) for d in recent_days]})
+    counts = {k: sum(1 for r in rows if r['status'] == k) for k, _ in DailyAttendance.STATUS}
+    return render(request, 'attendance_register.html', {
+        'klass': klass, 'rows': rows, 'date': day.isoformat(), 'day': day, 'already_marked': bool(existing),
+        'statuses': DailyAttendance.STATUS, 'counts': counts, 'mode': 'class',
+        'future': day > timezone.localdate(), 'can_edit': True,
+    })
+
+
+@role_required('teacher', 'admin')
+def mark_attendance(request, subject_id):
+    """Lesson attendance for one JHS subject. Absent-at-register students start as absent."""
+    subject = get_object_or_404(Subject.objects.select_related('class_name', 'teacher__user'), pk=subject_id)
+    user = request.user
+    if user.role == 'teacher' and not can_mark_lesson(user, subject):
+        raise PermissionDenied
+    if not subject.class_name.is_jhs:
+        messages.info(request, f"{subject.class_name} takes one daily register instead of lesson attendance.")
+        if can_mark_register(user, subject.class_name):
+            return redirect('class_register', subject.class_name_id)
+        return redirect('attendance_home')
+    can_edit = can_mark_lesson(user, subject)
+    day = parse_date(request.POST.get('date') or request.GET.get('date'))
+    students = list(class_students(subject.class_name))
+
+    if request.method == 'POST':
+        if not can_edit:
+            raise PermissionDenied
+        if day > timezone.localdate():
+            messages.error(request, "You can't take attendance for a future date.")
+            return redirect(f"{request.path}?date={day}")
+        posted = read_register(request, students, Attendance)
+        for st in students:
+            status, note = posted[st.pk]
+            Attendance.objects.update_or_create(
+                student=st, subject=subject, date=day,
+                defaults={'status': status, 'note': note, 'marked_by': user})
+        audit(request, 'Saved lesson attendance', f"{subject} · {day}")
+        messages.success(request, f"Lesson attendance saved for {day:%a %d %b}.")
+        return redirect(f"{request.path}?date={day}")
+
+    existing = {a.student_id: a for a in Attendance.objects.filter(subject=subject, date=day)}
+    morning = dict(DailyAttendance.objects.filter(student__in=students, date=day).values_list('student_id', 'status'))
+    rows, premarked = [], 0
+    for st in students:
+        rec = existing.get(st.pk)
+        am = morning.get(st.pk)
+        if rec:
+            status = rec.status
+        elif am in ('absent', 'excused'):
+            status, premarked = am, premarked + 1
         else:
-            messages.error(request, 'Invalid username or password.')
+            status = 'present'
+        rows.append({'student': st, 'status': status, 'note': rec.note if rec else '', 'morning': am,
+                     'skipped': am in ATTENDED and status == 'absent' and bool(rec)})
+    counts = {k: sum(1 for r in rows if r['status'] == k) for k, _ in Attendance.STATUS}
+    period = Timetable.objects.filter(subject=subject, day=day.strftime('%A').lower()).order_by('start_time').first()
+    return render(request, 'attendance_register.html', {
+        'subject': subject, 'klass': subject.class_name, 'rows': rows, 'date': day.isoformat(), 'day': day,
+        'already_marked': bool(existing), 'statuses': Attendance.STATUS, 'counts': counts, 'mode': 'subject',
+        'morning_taken': bool(morning), 'premarked': premarked if not existing else 0, 'period': period,
+        'future': day > timezone.localdate(), 'can_edit': can_edit,
+        'skipped': sum(1 for r in rows if r['skipped']),
+    })
 
-    return render(request, 'login.html')
+
+@role_required('teacher', 'admin')
+def enter_grades(request, subject_id):
+    subject = get_object_or_404(Subject.objects.select_related('class_name'), pk=subject_id)
+    check_subject_access(request.user, subject)
+    term = request.POST.get('term') or request.GET.get('term') or current_term()
+    students = class_students(subject.class_name)
+    errors = []
+
+    if request.method == 'POST':
+        saved = 0
+        for student in students:
+            raw = request.POST.get(f'score_{student.pk}', '').strip()
+            remarks = request.POST.get(f'remarks_{student.pk}', '').strip()
+            if raw == '':
+                continue
+            try:
+                score = float(raw)
+                if not 0 <= score <= 100:
+                    raise ValueError
+            except ValueError:
+                errors.append(f"{student.user.display_name}: score must be 0–100.")
+                continue
+            old = Grade.objects.filter(student=student, subject=subject, term=term).first()
+            if old and float(old.score) != score:
+                audit(request, 'Changed grade', f"{student.user.display_name} · {subject.name} · {old.score}→{score:g}", 'warning')
+            Grade.objects.update_or_create(student=student, subject=subject, term=term,
+                                           defaults={'score': score, 'remarks': remarks})
+            saved += 1
+        if not errors:
+            audit(request, 'Entered grades', f"{subject} · {dict(Grade.TERMS).get(term)} · {saved} student(s)")
+            messages.success(request, f"{saved} grade(s) saved.")
+            return redirect(f"{request.path}?term={term}")
+
+    existing = {g.student_id: g for g in Grade.objects.filter(subject=subject, term=term)}
+    rows = [(s, existing.get(s.pk)) for s in students]
+    avg = Grade.objects.filter(subject=subject, term=term).aggregate(a=Avg('score'))['a']
+    return render(request, 'grades_enter.html', {
+        'subject': subject, 'rows': rows, 'term': term, 'terms': Grade.TERMS, 'errors': errors,
+        'class_avg': round(float(avg), 1) if avg is not None else None,
+    })
 
 
-# ── Logout ────────────────────────────────────────────────
-def user_logout(request):
-    logout(request)
-    return redirect('login')
+@role_required('teacher')
+def my_students(request):
+    teacher = Teacher.objects.filter(user=request.user).first()
+    my_class = Class.objects.filter(class_teacher=teacher).first() if teacher else None
+    students = class_students(my_class) if my_class else []
+    rows = [(s, attendance_pct(s), average_score(s, current_term())) for s in students]
+    return render(request, 'my_students.html', {'my_class': my_class, 'rows': rows})
 
 
-# ── Role redirect helper ──────────────────────────────────
-def redirect_by_role(user):
-    if user.role == 'admin':
-        return redirect('admin_dashboard')
-    elif user.role == 'teacher':
-        return redirect('teacher_dashboard')
-    elif user.role == 'student':
-        return redirect('student_dashboard')
+# ══════════════════════════════════════════════════════════
+#   TIMETABLE (everyone)
+# ══════════════════════════════════════════════════════════
+@login_required
+def timetable_week(request):
+    user = request.user
+    lessons = Timetable.objects.select_related('subject__teacher__user', 'class_name')
+    heading = 'Timetable'
+    if user.role == 'teacher':
+        lessons = lessons.filter(subject__teacher__user=user)
+        heading = 'My timetable'
+    elif user.role in ('student', 'parent'):
+        student = student_for_request(request)
+        klass = student.current_class
+        lessons = lessons.filter(class_name=klass) if klass else lessons.none()
+        heading = f"Timetable · {klass}" if klass else 'Timetable'
     else:
-        return redirect('login')
+        class_id = request.GET.get('class')
+        if class_id:
+            lessons = lessons.filter(class_name_id=class_id)
+
+    lessons = list(lessons.order_by('start_time'))
+    today = timezone.localdate().strftime('%A').lower()
+    days = [(key, label, [l for l in lessons if l.day == key], key == today) for key, label in Timetable.DAYS]
+    return render(request, 'timetable_week.html', {
+        'days': days, 'heading': heading,
+        'classes': Class.objects.all() if user.role == 'admin' else None,
+        'selected_class': request.GET.get('class', ''),
+    })
 
 
-# ── Admin Dashboard ───────────────────────────────────────
+# ══════════════════════════════════════════════════════════
+#   STUDENT RECORDS (student: their own · parent: their child · admin: anyone)
+# ══════════════════════════════════════════════════════════
+def child_context(request, student):
+    if request.user.role == 'parent':
+        return {'child': student, 'kids': children_of(request.user)}
+    return {}
+
+
+@role_required('student', 'parent')
+def my_grades(request):
+    student = student_for_request(request)
+    grades = Grade.objects.filter(student=student).select_related('subject').order_by('term', 'subject__name')
+    by_term = []
+    for key, label in Grade.TERMS:
+        term_grades = [g for g in grades if g.term == key]
+        if term_grades:
+            avg = round(sum(float(g.score) for g in term_grades) / len(term_grades), 1)
+            by_term.append((key, label, term_grades, avg))
+    return render(request, 'my_grades.html', {'by_term': by_term, 'student': student, **child_context(request, student)})
+
+
+@role_required('student', 'parent')
+def my_attendance(request):
+    student = student_for_request(request)
+    records = DailyAttendance.objects.filter(student=student).select_related('class_name').order_by('-date')
+    counts = {key: records.filter(status=key).count() for key, _ in DailyAttendance.STATUS}
+    page = Paginator(records, 30).get_page(request.GET.get('page'))
+    klass = student.current_class
+    by_subject = subject_attendance(student) if klass and klass.is_jhs else []
+    missed_lessons = (Attendance.objects.filter(student=student, status='absent').select_related('subject')
+                      .order_by('-date')[:10] if by_subject else [])
+    return render(request, 'my_attendance.html', {
+        'page': page, 'counts': counts, 'pct': attendance_pct(student), 'student': student,
+        'by_subject': by_subject, 'missed_lessons': missed_lessons,
+        **child_context(request, student),
+    })
+
+
+@role_required('student', 'parent')
+def my_fees(request):
+    student = student_for_request(request)
+    total, paid, balance = fee_summary(student)
+    klass = student.current_class
+    structures = FeeStructure.objects.filter(class_name=klass) if klass else []
+    payments = FeePayment.objects.filter(student=student).select_related('fee_structure').order_by('-date')
+    return render(request, 'my_fees.html', {
+        'total': total, 'paid': paid, 'balance': balance, 'student': student,
+        'pct': round(paid / total * 100) if total else 0,
+        'structures': structures, 'payments': payments, **child_context(request, student),
+    })
+
+
 @login_required
-def admin_dashboard(request):
-    if request.user.role != 'admin':
-        return redirect('login')
-
-    today = timezone.now().date()
-
-    # Count totals
-    total_students = Student.objects.count()
-    total_teachers = Teacher.objects.count()
-    total_classes  = Class.objects.count()
-
-    # Fee stats
-    total_fees_expected   = sum(f.amount for f in FeeStructure.objects.all())
-    total_fees_collected  = sum(p.amount_paid for p in FeePayment.objects.all())
-    total_fees_outstanding = total_fees_expected - total_fees_collected
-    pending_fees = Student.objects.filter(
-        feepayment__isnull=True
-    ).distinct().count()
-
-    # Attendance today
-    today_attendance = Attendance.objects.filter(date=today)
-    present_count = today_attendance.filter(status='present').count()
-    absent_count  = today_attendance.filter(status='absent').count()
-    late_count    = today_attendance.filter(status='late').count()
-    total_today   = today_attendance.count()
-
-    # Percentages (avoid dividing by zero)
-    present_pct = round((present_count / total_today) * 100) if total_today else 0
-    absent_pct  = round((absent_count  / total_today) * 100) if total_today else 0
-    late_pct    = round((late_count    / total_today) * 100) if total_today else 0
-
-    # Recent students (last 5 added)
-    recent_students = Student.objects.select_related('user').order_by('-id')[:5]
-
-    context = {
-        'total_students':        total_students,
-        'total_teachers':        total_teachers,
-        'total_classes':         total_classes,
-        'pending_fees':          pending_fees,
-        'total_fees_expected':   total_fees_expected,
-        'total_fees_collected':  total_fees_collected,
-        'total_fees_outstanding': total_fees_outstanding,
-        'present_pct':           present_pct,
-        'absent_pct':            absent_pct,
-        'late_pct':              late_pct,
-        'recent_students':       recent_students,
-    }
-    return render(request, 'admin_dashboard.html', context)
+def receipt(request, pk):
+    payment = get_object_or_404(FeePayment.objects.select_related(
+        'student__user', 'fee_structure__class_name', 'recorded_by'), pk=pk)
+    user = request.user
+    if user.role == 'student' and payment.student.user_id != user.id:
+        raise PermissionDenied
+    if user.role == 'parent' and not children_of(user).filter(pk=payment.student_id).exists():
+        raise PermissionDenied
+    if user.role == 'teacher':
+        raise PermissionDenied
+    total, paid, balance = fee_summary(payment.student)
+    return render(request, 'receipt.html', {'payment': payment, 'balance': balance})
 
 
-# ── Teacher Dashboard ─────────────────────────────────────
+@role_required('student', 'parent', 'admin')
+@feature_required('report_cards')
+def report_card(request, pk=None):
+    student = student_for_request(request, pk)
+    session = AcademicSession.current()
+    term = request.GET.get('term') or current_term()
+    grades = Grade.objects.filter(student=student, term=term).select_related('subject').order_by('subject__name')
+    rows = []
+    for g in grades:
+        class_avg = Grade.objects.filter(subject=g.subject, term=term).aggregate(a=Avg('score'))['a']
+        rows.append((g, round(float(class_avg), 1)))
+    average = round(sum(float(g.score) for g in grades) / len(grades), 1) if grades else None
+    position, class_size = class_position(student, term)
+    return render(request, 'report_card.html', {
+        'student': student, 'rows': rows, 'average': average, 'term': term,
+        'term_label': dict(Grade.TERMS).get(term, term), 'terms': Grade.TERMS,
+        'enrollment': latest_enrollment(student), 'attendance': attendance_pct(student),
+        'session': session, 'position': position, 'class_size': class_size,
+    })
+
+
+# ══════════════════════════════════════════════════════════
+#   ASSIGNMENTS & HOMEWORK
+# ══════════════════════════════════════════════════════════
+@role_required('teacher', 'admin')
+@feature_required('homework')
+def assignments(request):
+    subjects = subjects_for(request.user)
+    items = Assignment.objects.filter(subject__in=subjects).select_related('subject__class_name') \
+        .annotate(n_sub=Count('submissions'), n_marked=Count('submissions', filter=Q(submissions__score__isnull=False)))
+    return render(request, 'assignments.html', {'assignments': items})
+
+
+@role_required('teacher', 'admin')
+@feature_required('homework')
+def assignment_new(request):
+    subjects = subjects_for(request.user)
+    form = AssignmentForm(request.POST or None, request.FILES or None, subjects=subjects)
+    if request.method == 'POST' and form.is_valid():
+        a = form.save(commit=False)
+        a.created_by = request.user
+        a.save()
+        audit(request, 'Set assignment', str(a))
+        messages.success(request, 'Assignment posted to the class.')
+        return redirect('assignment_detail', pk=a.pk)
+    return render(request, 'record_form.html', {'form': form, 'title': 'New assignment',
+                                                'subtitle': 'Assignments', 'cancel_url': '/assignments/'})
+
+
+@role_required('teacher', 'admin')
+@feature_required('homework')
+def assignment_detail(request, pk):
+    assignment = get_object_or_404(Assignment.objects.select_related('subject__class_name'), pk=pk)
+    check_subject_access(request.user, assignment.subject)
+    students = class_students(assignment.subject.class_name)
+    subs = {s.student_id: s for s in assignment.submissions.all()}
+    if request.method == 'POST':
+        marked = 0
+        for sub in subs.values():
+            raw = request.POST.get(f'score_{sub.pk}', '').strip()
+            if raw:
+                try:
+                    score = float(raw)
+                except ValueError:
+                    continue
+                sub.score = max(0, min(score, assignment.max_score))
+                sub.feedback = request.POST.get(f'feedback_{sub.pk}', '').strip()
+                sub.save(update_fields=['score', 'feedback'])
+                marked += 1
+        messages.success(request, f"{marked} submission(s) marked.")
+        return redirect('assignment_detail', pk=pk)
+    rows = [(st, subs.get(st.pk)) for st in students]
+    return render(request, 'assignment_detail.html', {
+        'assignment': assignment, 'rows': rows, 'submitted': len(subs), 'total': len(rows)})
+
+
+@role_required('student', 'parent')
+@feature_required('homework')
+def homework(request):
+    student = student_for_request(request)
+    klass = student.current_class
+    items = Assignment.objects.filter(subject__class_name=klass).select_related('subject__teacher__user') if klass else []
+    subs = {s.assignment_id: s for s in Submission.objects.filter(student=student)}
+    rows = [(a, subs.get(a.pk)) for a in items]
+    return render(request, 'homework.html', {'rows': rows, 'student': student, **child_context(request, student)})
+
+
+@role_required('student')
+@feature_required('homework')
+def submit_assignment(request, pk):
+    student = get_object_or_404(Student, user=request.user)
+    assignment = get_object_or_404(Assignment, pk=pk, subject__class_name=student.current_class)
+    sub = Submission.objects.filter(assignment=assignment, student=student).first()
+    if sub and sub.score is not None:
+        messages.info(request, 'This work has already been marked.')
+        return redirect('homework')
+    form = SubmissionForm(request.POST or None, request.FILES or None,
+                          instance=sub or Submission(assignment=assignment, student=student))
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Your work was handed in.')
+        return redirect('homework')
+    return render(request, 'record_form.html', {
+        'form': form, 'title': assignment.title, 'subtitle': f"{assignment.subject} · due {assignment.due_date:%a %d %b}",
+        'intro': assignment.instructions, 'cancel_url': '/homework/', 'submit_label': 'Hand in'})
+
+
+# ══════════════════════════════════════════════════════════
+#   ANNOUNCEMENTS & MESSAGES
+# ══════════════════════════════════════════════════════════
 @login_required
-def teacher_dashboard(request):
-    if request.user.role != 'teacher':
-        return redirect('login')
-
-    today = timezone.now().date()
-
-    # Get this teacher's profile
-    try:
-        teacher = Teacher.objects.get(user=request.user)
-    except Teacher.DoesNotExist:
-        teacher = None
-
-    my_class    = Class.objects.filter(class_teacher=teacher).first() if teacher else None
-    my_subjects = Subject.objects.filter(teacher=teacher).count() if teacher else 0
-
-    # Students in teacher's class
-    my_students_list = []
-    my_students_count = 0
-    if my_class:
-        enrollments = my_class.enrollment_set.select_related('student__user')
-        my_students_list  = [e.student for e in enrollments]
-        my_students_count = len(my_students_list)
-
-    # Today's attendance count for teacher's class
-    today_attendance = 0
-    if my_class:
-        today_attendance = Attendance.objects.filter(
-            student__enrollment__class_name=my_class,
-            date=today,
-            status='present'
-        ).count()
-
-    # Today's timetable for teacher
-    day_name = today.strftime('%A').lower()   # e.g. 'monday'
-    todays_timetable = Timetable.objects.filter(
-        subject__teacher=teacher,
-        day=day_name
-    ).select_related('subject', 'class_name').order_by('start_time') if teacher else []
-
-    context = {
-        'teacher':           teacher,
-        'my_class':          my_class,
-        'my_subjects':       my_subjects,
-        'my_students':       my_students_count,
-        'my_students_list':  my_students_list,
-        'today_attendance':  today_attendance,
-        'todays_timetable':  todays_timetable,
-        'pending_grades':    0,   # you can expand this later
-    }
-    return render(request, 'teacher_dashboard.html', context)
+def announcements(request):
+    items = Announcement.for_user(request.user).select_related('author')
+    page = Paginator(items, 15).get_page(request.GET.get('page'))
+    return render(request, 'announcements.html', {
+        'page': page, 'can_post': request.user.role in ('admin', 'teacher')})
 
 
-# ── Student Dashboard ─────────────────────────────────────
+def can_manage_announcement(user, a):
+    """Admins manage every announcement; teachers manage their own."""
+    return user.role == 'admin' or (user.role == 'teacher' and a.author_id == user.pk)
+
+
+@role_required('admin', 'teacher')
+def announcement_edit(request, pk):
+    a = get_object_or_404(Announcement, pk=pk)
+    if not can_manage_announcement(request.user, a):
+        raise PermissionDenied
+    form = AnnouncementForm(request.POST or None, instance=a, user=request.user)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        audit(request, 'Edited announcement', a.title)
+        messages.success(request, 'Announcement updated.')
+        return redirect('announcements')
+    return render(request, 'record_form.html', {'form': form, 'title': 'Edit announcement',
+                                                'subtitle': 'Announcements', 'cancel_url': '/announcements/',
+                                                'submit_label': 'Save changes',
+                                                'delete_url': f'/announcements/{a.pk}/delete/'})
+
+
+@role_required('admin', 'teacher')
+def announcement_delete(request, pk):
+    a = get_object_or_404(Announcement, pk=pk)
+    if not can_manage_announcement(request.user, a):
+        raise PermissionDenied
+    if request.method == 'POST':
+        title = a.title
+        a.delete()
+        audit(request, 'Deleted announcement', title, 'warning')
+        messages.success(request, 'Announcement deleted.')
+        return redirect('announcements')
+    return render(request, 'confirm_delete.html', {
+        'thing': 'announcement', 'object': a.title, 'cancel_url': '/announcements/'})
+
+
+@role_required('admin', 'teacher')
+def announcement_new(request):
+    form = AnnouncementForm(request.POST or None, user=request.user)
+    if request.method == 'POST' and form.is_valid():
+        a = form.save(commit=False)
+        a.author = request.user
+        a.save()
+        audit(request, 'Posted announcement', a.title)
+        messages.success(request, 'Announcement posted.')
+        return redirect('announcements')
+    return render(request, 'record_form.html', {'form': form, 'title': 'New announcement',
+                                                'subtitle': 'Announcements', 'cancel_url': '/announcements/',
+                                                'submit_label': 'Post'})
+
+
+def allowed_recipients(user):
+    """Who each role may write to."""
+    users = User.objects.filter(is_active=True).exclude(pk=user.pk)
+    if user.role == 'admin':
+        return users.order_by('role', 'first_name')
+    admins = Q(role='admin')
+    if user.role == 'accountant':
+        return users.filter(admins | Q(role__in=('accountant', 'parent'))).order_by('role', 'first_name')
+    if user.role == 'teacher':
+        subjects = Subject.objects.filter(teacher__user=user)
+        classes = Class.objects.filter(Q(subjects__in=subjects) | Q(class_teacher__user=user)).distinct()
+        students = Student.objects.filter(enrollment__class_name__in=classes)
+        return users.filter(admins | Q(role__in=('teacher', 'accountant')) |
+                            Q(parent__children__in=students) | Q(student__in=students)).distinct().order_by('role', 'first_name')
+    if user.role == 'parent':
+        kids = children_of(user)
+        classes = Class.objects.filter(enrollment__student__in=kids)
+        return users.filter(admins | Q(role='accountant') | Q(teacher__subject__class_name__in=classes) |
+                            Q(teacher__class__in=classes)).distinct().order_by('role', 'first_name')
+    student = Student.objects.filter(user=user).first()
+    klass = student.current_class if student else None
+    return users.filter(Q(teacher__subject__class_name=klass) | Q(teacher__class=klass)).distinct() if klass else users.none()
+
+
 @login_required
-def student_dashboard(request):
-    if request.user.role != 'student':
-        return redirect('login')
+def inbox(request):
+    box = request.GET.get('box', 'inbox')
+    q = request.GET.get('q', '').strip()
+    is_admin = request.user.role == 'admin'
+    if box == 'all' and is_admin:
+        qs = Message.objects.select_related('sender', 'recipient')
+    elif box == 'sent':
+        qs = Message.objects.filter(sender=request.user).select_related('recipient')
+    else:
+        box = 'inbox'
+        qs = Message.objects.filter(recipient=request.user).select_related('sender')
+    if q:
+        qs = qs.filter(Q(subject__icontains=q) | Q(body__icontains=q) |
+                       Q(sender__first_name__icontains=q) | Q(sender__last_name__icontains=q) |
+                       Q(recipient__first_name__icontains=q) | Q(recipient__last_name__icontains=q))
+    page = Paginator(qs, 20).get_page(request.GET.get('page'))
+    return render(request, 'inbox.html', {'page': page, 'box': box, 'q': q, 'is_admin': is_admin})
 
-    today = timezone.now().date()
 
-    # Get this student's profile
-    try:
-        student = Student.objects.get(user=request.user)
-    except Student.DoesNotExist:
-        student = None
+def can_manage_message(user, msg):
+    """Admins can edit or delete any message; everyone else only what they sent."""
+    return user.role == 'admin' or msg.sender_id == user.pk
 
-    # Timetable for today
-    todays_timetable = []
-    total_subjects   = 0
-    if student:
-        enrollment = student.enrollment_set.first()
-        if enrollment:
-            day_name = today.strftime('%A').lower()
-            todays_timetable = Timetable.objects.filter(
-                class_name=enrollment.class_name,
-                day=day_name
-            ).select_related('subject__teacher__user').order_by('start_time')
-            total_subjects = Subject.objects.filter(
-                class_name=enrollment.class_name
-            ).count()
 
-    # Attendance stats
-    present_count = 0
-    absent_count  = 0
-    late_count    = 0
-    attendance_pct = 0
-    if student:
-        present_count = Attendance.objects.filter(student=student, status='present').count()
-        absent_count  = Attendance.objects.filter(student=student, status='absent').count()
-        late_count    = Attendance.objects.filter(student=student, status='late').count()
-        total_att     = present_count + absent_count + late_count
-        attendance_pct = round((present_count / total_att) * 100) if total_att else 0
+@login_required
+def message_edit(request, pk):
+    msg = get_object_or_404(Message.objects.select_related('sender', 'recipient'), pk=pk)
+    if not can_manage_message(request.user, msg):
+        raise PermissionDenied
+    form = MessageEditForm(request.POST or None, instance=msg)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        audit(request, 'Edited message', f"{msg.subject} ({msg.sender.display_name} → {msg.recipient.display_name})")
+        messages.success(request, 'Message updated.')
+        return redirect('message_detail', pk=msg.pk)
+    return render(request, 'record_form.html', {
+        'form': form, 'title': 'Edit message',
+        'subtitle': f"{msg.sender.display_name} → {msg.recipient.display_name}",
+        'cancel_url': f'/messages/{msg.pk}/', 'submit_label': 'Save changes',
+        'delete_url': f'/messages/{msg.pk}/delete/'})
 
-    # Grades
-    recent_grades = []
-    avg_grade     = '—'
-    if student:
-        recent_grades = Grade.objects.filter(
-            student=student
-        ).select_related('subject').order_by('-id')[:5]
 
-        all_grades = Grade.objects.filter(student=student)
-        if all_grades.exists():
-            avg = sum(g.score for g in all_grades) / all_grades.count()
-            avg_grade = round(avg, 1)
+@login_required
+def message_delete(request, pk):
+    msg = get_object_or_404(Message.objects.select_related('sender', 'recipient'), pk=pk)
+    if not can_manage_message(request.user, msg):
+        raise PermissionDenied
+    if request.method == 'POST':
+        label = f"{msg.subject} ({msg.sender.display_name} → {msg.recipient.display_name})"
+        msg.delete()
+        audit(request, 'Deleted message', label, 'warning')
+        messages.success(request, 'Message deleted.')
+        return redirect(f"/messages/?box={'all' if request.user.role == 'admin' else 'sent'}")
+    return render(request, 'confirm_delete.html', {
+        'thing': 'message', 'object': msg.subject, 'cancel_url': f'/messages/{msg.pk}/',
+        'note': 'It disappears for both the sender and the recipient.'})
 
-    # Fee status
-    total_fee    = 0
-    amount_paid  = 0
-    fee_balance  = 0
-    if student:
-        enrollment = student.enrollment_set.first()
-        if enrollment:
-            fee_structures = FeeStructure.objects.filter(
-                class_name=enrollment.class_name
-            )
-            total_fee   = sum(f.amount for f in fee_structures)
-            amount_paid = sum(
-                p.amount_paid for p in FeePayment.objects.filter(student=student)
-            )
-            fee_balance = total_fee - amount_paid
 
-    context = {
-        'student_profile':   student,
-        'todays_timetable':  todays_timetable,
-        'total_subjects':    total_subjects,
-        'present_count':     present_count,
-        'absent_count':      absent_count,
-        'late_count':        late_count,
-        'attendance_pct':    attendance_pct,
-        'recent_grades':     recent_grades,
-        'avg_grade':         avg_grade,
-        'total_fee':         total_fee,
-        'amount_paid':       amount_paid,
-        'fee_balance':       fee_balance,
-    }
-    return render(request, 'student_dashboard.html', context)
+@login_required
+def message_new(request):
+    recipients = allowed_recipients(request.user)
+    initial = {}
+    reply_to = None
+    if request.GET.get('reply'):
+        reply_to = get_object_or_404(Message, pk=request.GET['reply'], recipient=request.user)
+        initial = {'recipient': reply_to.sender_id,
+                   'subject': reply_to.subject if reply_to.subject.startswith('Re:') else f"Re: {reply_to.subject}"}
+    elif request.GET.get('to'):
+        initial = {'recipient': request.GET['to']}
+    form = MessageForm(request.POST or None, initial=initial, recipients=recipients)
+    if request.method == 'POST' and form.is_valid():
+        msg = form.save(commit=False)
+        msg.sender = request.user
+        msg.reply_to = reply_to
+        msg.save()
+        messages.success(request, f"Message sent to {msg.recipient.display_name}.")
+        return redirect('inbox')
+    return render(request, 'record_form.html', {
+        'form': form, 'title': 'New message', 'subtitle': 'Messages', 'cancel_url': '/messages/',
+        'submit_label': 'Send', 'empty_note': None if recipients.exists() else
+        "There's no one you can message yet. Ask the school office to link you to a class."})
+
+
+@login_required
+def message_detail(request, pk):
+    msg = get_object_or_404(Message.objects.select_related('sender', 'recipient'), pk=pk)
+    if request.user not in (msg.sender, msg.recipient) and request.user.role != 'admin':
+        raise PermissionDenied
+    if msg.recipient == request.user and not msg.read_at:
+        msg.read_at = timezone.now()
+        msg.save(update_fields=['read_at'])
+    thread = []
+    root = msg
+    while root.reply_to_id and len(thread) < 20:
+        root = root.reply_to
+        thread.append(root)
+    return render(request, 'message_detail.html', {'msg': msg, 'thread': list(reversed(thread)),
+                                                   'can_manage': can_manage_message(request.user, msg)})
+
+
+# ══════════════════════════════════════════════════════════
+#   GHANA CARD VERIFICATION
+# ══════════════════════════════════════════════════════════
+@login_required
+def verify_identity(request):
+    user = request.user
+    existing = IdentityVerification.objects.filter(user=user).first()
+    required = id_verification_required(user)
+    can_submit = not existing or existing.status in (IdentityVerification.REJECTED, IdentityVerification.PENDING)
+
+    if request.method == 'POST' and request.POST.get('action') == 'recheck' and existing \
+            and existing.status == IdentityVerification.PENDING:
+        run_check(existing)
+        audit(request, 'Re-ran Ghana Card check', existing.get_status_display())
+        return redirect('verify_identity')
+
+    form = None
+    if can_submit:
+        form = IdentityForm(request.POST or None, request.FILES or None,
+                            instance=existing or IdentityVerification(user=user))
+        if request.method == 'POST' and form.is_valid():
+            v = form.save(commit=False)
+            v.user = user
+            v.consent_at = timezone.now()
+            v.reason, v.reviewed_by, v.reviewed_at = '', None, None
+            v.save()
+            result = run_check(v)
+            audit(request, 'Submitted Ghana Card', f"{v.masked_number} · {v.get_status_display()}")
+            if v.status == IdentityVerification.VERIFIED:
+                messages.success(request, 'Your Ghana Card is verified. Welcome aboard.')
+                return redirect_by_role(user)
+            messages.info(request, result.note or 'Submitted.')
+            return redirect('verify_identity')
+
+    return render(request, 'identity/verify.html', {
+        'verification': existing, 'form': form, 'required': required,
+        'step': 3 if existing and existing.status == IdentityVerification.VERIFIED else 2,
+    })
+
+
+@role_required('admin')
+def identity_queue(request):
+    status = request.GET.get('status', IdentityVerification.REVIEW)
+    qs = IdentityVerification.objects.select_related('user', 'reviewed_by')
+    counts = dict(qs.values('status').annotate(n=Count('id')).values_list('status', 'n'))
+    unverified = User.objects.filter(role__in=User.STAFF_ROLES, is_superuser=False, identity__isnull=True) \
+        .order_by('role', 'first_name')
+    q = request.GET.get('q', '').strip()
+    items = qs.filter(status=status) if status != 'missing' else qs.none()
+    if q:
+        items = items.filter(Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q) | Q(card_number__icontains=q))
+    return render(request, 'identity/queue.html', {
+        'items': items, 'status': status, 'counts': counts, 'statuses': IdentityVerification.STATUS,
+        'unverified': unverified, 'q': q,
+    })
+
+
+@role_required('admin')
+def identity_review(request, pk):
+    v = get_object_or_404(IdentityVerification.objects.select_related('user'), pk=pk)
+    reject_form = RejectForm(request.POST or None)
+    if request.method == 'POST':
+        action = request.POST.get('action')
+        if action == 'approve':
+            v.status, v.reason = IdentityVerification.VERIFIED, ''
+            v.reviewed_by, v.reviewed_at = request.user, timezone.now()
+            v.save()
+            audit(request, 'Approved Ghana Card', f"{v.user.display_name} · {v.masked_number}")
+            messages.success(request, f"{v.user.display_name} is verified.")
+            return redirect('identity_queue')
+        if action == 'reject' and reject_form.is_valid():
+            v.status, v.reason = IdentityVerification.REJECTED, reject_form.cleaned_data['reason']
+            v.reviewed_by, v.reviewed_at = request.user, timezone.now()
+            v.save()
+            audit(request, 'Rejected Ghana Card', f"{v.user.display_name} · {v.reason}", 'warning')
+            messages.success(request, f"{v.user.display_name} was asked to resubmit.")
+            return redirect('identity_queue')
+        if action == 'recheck':
+            run_check(v)
+            audit(request, 'Re-ran Ghana Card check', f"{v.user.display_name} · {v.get_status_display()}")
+            return redirect('identity_review', pk=pk)
+    return render(request, 'identity/review.html', {'v': v, 'reject_form': reject_form})
+
+
+@login_required
+def identity_image(request, pk, which):
+    """Serves an ID photo only to admins and to its owner. Never cached."""
+    v = get_object_or_404(IdentityVerification, pk=pk)
+    if request.user.role != 'admin' and request.user != v.user:
+        raise PermissionDenied
+    if which not in ('card_front', 'card_back', 'selfie'):
+        raise Http404
+    f = getattr(v, which)
+    if not f:
+        raise Http404
+    response = FileResponse(f.open('rb'))
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+# ══════════════════════════════════════════════════════════
+#   SECURITY & AUDIT (admin)
+# ══════════════════════════════════════════════════════════
+@role_required('admin')
+def security_settings(request):
+    settings_obj = SchoolSettings.load()
+    form = SchoolSettingsForm(request.POST or None, instance=settings_obj)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        audit(request, 'Changed security settings', ', '.join(form.changed_data) or 'no changes', 'warning')
+        messages.success(request, 'Settings saved.')
+        return redirect('security_settings')
+    level = request.GET.get('level', '')
+    logs = AuditLog.objects.select_related('actor')
+    if level:
+        logs = logs.filter(level=level)
+    q = request.GET.get('q', '').strip()
+    if q:
+        logs = logs.filter(Q(action__icontains=q) | Q(detail__icontains=q) | Q(actor__username__icontains=q))
+    page = Paginator(logs, 25).get_page(request.GET.get('page'))
+    staff = User.objects.filter(role__in=User.STAFF_ROLES)
+    return render(request, 'security.html', {
+        'form': form, 'page': page, 'level': level, 'q': q,
+        'locked': User.objects.filter(locked_until__gt=timezone.now()),
+        'staff_total': staff.count(),
+        'staff_2fa': staff.filter(two_factor_enabled=True).count(),
+        'staff_verified': staff.filter(identity__status=IdentityVerification.VERIFIED).count(),
+    })
+
+
+@role_required('admin')
+@require_POST
+def unlock_user(request, pk):
+    user = get_object_or_404(User, pk=pk)
+    user.locked_until, user.failed_login_count = None, 0
+    user.save(update_fields=['locked_until', 'failed_login_count'])
+    audit(request, 'Unlocked account', user.username, 'warning')
+    messages.success(request, f"{user.display_name} can sign in again.")
+    return redirect('security_settings')
+
+
+@role_required('admin')
+@require_POST
+def reset_two_factor(request, pk):
+    user = get_object_or_404(User, pk=pk)
+    user.two_factor_enabled, user.totp_secret = False, ''
+    user.save(update_fields=['two_factor_enabled', 'totp_secret'])
+    user.backup_codes.all().delete()
+    audit(request, 'Reset 2-step sign-in', user.username, 'warning')
+    messages.success(request, f"2-step sign-in reset for {user.display_name}. They'll set it up again at next sign-in if required.")
+    return redirect(request.POST.get('next') or 'security_settings')
+
+
+# ══════════════════════════════════════════════════════════
+#   REPORTS & PROFILE
+# ══════════════════════════════════════════════════════════
+@role_required('admin', 'accountant')
+def reports(request):
+    rows = []
+    for student in Student.objects.select_related('user').order_by('user__last_name'):
+        total, paid, balance = fee_summary(student)
+        rows.append({
+            'student': student, 'class': student.current_class or '—',
+            'attendance': attendance_pct(student), 'total': total, 'paid': paid, 'balance': balance,
+        })
+    flt = request.GET.get('filter', '')
+    if flt == 'owing':
+        rows = [r for r in rows if r['balance'] > 0]
+    if request.GET.get('export') == 'csv':
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="balances.csv"'
+        w = csv.writer(response)
+        w.writerow(['Student', 'Admission No.', 'Class', 'Attendance %', 'Fees', 'Paid', 'Balance'])
+        for r in rows:
+            w.writerow([r['student'].user.display_name, r['student'].admission_number, r['class'],
+                        r['attendance'] if r['attendance'] is not None else '', r['total'], r['paid'], r['balance']])
+        return response
+    return render(request, 'reports.html', {'rows': rows, 'filter': flt})
+
+
+@login_required
+def profile(request):
+    form = ProfileForm(request.POST or None, request.FILES or None, instance=request.user)
+    if request.method == 'POST' and form.is_valid():
+        form.save()
+        messages.success(request, 'Profile updated.')
+        return redirect('profile')
+    return render(request, 'profile.html', {
+        'form': form,
+        'verification': IdentityVerification.objects.filter(user=request.user).first(),
+        'two_factor_required': two_factor_required(request.user),
+        'backup_left': request.user.backup_codes.filter(used_at__isnull=True).count(),
+    })
+
+
+# ── Friendly error pages ──────────────────────────────────
+def permission_denied(request, exception=None):
+    return render(request, '403.html', status=403)
+
+
+def page_not_found(request, exception=None):
+    return render(request, '404.html', status=404)

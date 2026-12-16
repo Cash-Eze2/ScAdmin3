@@ -1,0 +1,45 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Messages{% endblock %}
+{% block page_title %}Messages{% endblock %}
+{% block page_subtitle %}{% if box == 'all' %}Every message sent in the school{% elif unread_count %}{{ unread_count }} unread{% else %}You're all caught up{% endif %}{% endblock %}
+{% block top_actions %}<a href="{% url 'message_new' %}" class="btn btn-primary">{% icon 'send' %} New message</a>{% endblock %}
+{% block content %}
+<div class="msg-toolbar mb">
+  <div class="tabs">
+    <a class="tab {% if box == 'inbox' %}active{% endif %}" href="?box=inbox">Inbox</a>
+    <a class="tab {% if box == 'sent' %}active{% endif %}" href="?box=sent">Sent</a>
+    {% if is_admin %}<a class="tab {% if box == 'all' %}active{% endif %}" href="?box=all">All messages</a>{% endif %}
+  </div>
+  <form method="get" class="search-inline">
+    <input type="hidden" name="box" value="{{ box }}">
+    <input class="form-control" type="search" name="q" value="{{ q }}" placeholder="Search messages" aria-label="Search messages">
+  </form>
+</div>
+<div class="card">
+  <ul class="list">
+  {% for m in page %}
+    <li class="{% if box == 'inbox' and not m.read_at %}unread{% endif %}">
+      <span class="avatar sm">{% if box == 'sent' %}{{ m.recipient.initials }}{% else %}{{ m.sender.initials }}{% endif %}</span>
+      <a class="grow" href="{% url 'message_detail' m.pk %}">
+        <div class="title">{% if box == 'all' %}{{ m.sender.display_name }} → {{ m.recipient.display_name }}{% elif box == 'sent' %}To {{ m.recipient.display_name }}{% else %}{{ m.sender.display_name }}{% endif %} <span class="faint small">· {{ m.subject }}</span></div>
+        <div class="sub">{{ m.body|truncatechars:110 }}</div>
+      </a>
+      <span class="small faint nowrap">{{ m.created_at|date:"j M" }}</span>
+      {% if is_admin or m.sender_id == request.user.pk %}
+      <span class="row-actions">
+        <a class="icon-btn" href="{% url 'message_edit' m.pk %}" title="Edit" aria-label="Edit message">{% icon 'edit' 'i-sm' %}</a>
+        <form method="post" action="{% url 'message_delete' m.pk %}" data-confirm="Delete this message for everyone?">{% csrf_token %}
+          <button class="icon-btn danger-text" title="Delete" aria-label="Delete message">{% icon 'trash' 'i-sm' %}</button></form>
+      </span>
+      {% endif %}
+    </li>
+  {% empty %}
+    <li><div class="empty" style="width:100%">{% icon 'mail' %}{% if q %}No messages match “{{ q }}”.{% elif box == 'sent' %}You haven't sent any messages.{% elif box == 'all' %}Nobody has sent a message yet.{% else %}No messages yet.{% endif %}</div></li>
+  {% endfor %}
+  </ul>
+  {% if page.has_other_pages %}<div class="pagination">
+    {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?box={{ box }}&q={{ q|urlencode }}&page={{ page.previous_page_number }}">Newer</a>{% endif %}
+    {% if page.has_next %}<a class="btn btn-light btn-sm" href="?box={{ box }}&q={{ q|urlencode }}&page={{ page.next_page_number }}">Older</a>{% endif %}</div>{% endif %}
+</div>
+{% endblock %}

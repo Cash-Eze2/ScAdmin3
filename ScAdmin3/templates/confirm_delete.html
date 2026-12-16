@@ -1,0 +1,16 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Delete {{ thing }}{% endblock %}
+{% block page_title %}Delete this {{ thing }}?{% endblock %}
+{% block content %}
+<div class="card form-card">
+  <p>You're about to delete <strong>{{ object }}</strong>.</p>
+  <div class="alert warning">{% icon 'alert' %} <span>{% if note %}{{ note }} {% endif %}This can't be undone.</span></div>
+  <form method="post">{% csrf_token %}
+    <div class="form-actions">
+      <button class="btn btn-danger">{% icon 'trash' %} Yes, delete</button>
+      <a href="{{ cancel_url }}" class="btn btn-ghost">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

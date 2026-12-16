@@ -1,81 +1,487 @@
+import re
+import uuid
 from django.db import models
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
+from django.core.files.storage import FileSystemStorage
+from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
+from django.utils import timezone
+
+from .tenancy import TenantModel, TenantUserManager, current_school
+
+
+# ── Currencies ───────────────────────────────────────────
+# Each user picks how money is shown to them (My profile → Currency).
+# This only changes the symbol: amounts are stored as plain numbers and are not converted.
+CURRENCIES = (
+    ('GHS', 'Ghanaian cedi (GH₵)'),
+    ('NGN', 'Nigerian naira (₦)'),
+    ('USD', 'US dollar ($)'),
+    ('EUR', 'Euro (€)'),
+    ('GBP', 'British pound (£)'),
+    ('KES', 'Kenyan shilling (KSh)'),
+    ('ZAR', 'South African rand (R)'),
+    ('XOF', 'West African CFA franc (CFA)'),
+)
+CURRENCY_SYMBOLS = {
+    'GHS': 'GH₵ ', 'NGN': '₦', 'USD': '$', 'EUR': '€',
+    'GBP': '£', 'KES': 'KSh ', 'ZAR': 'R ', 'XOF': 'CFA ',
+}
+
+# Ghana Card numbers look like GHA-123456789-0
+GHANA_CARD_RE = re.compile(r'^GHA-\d{9}-\d$')
+ghana_card_validator = RegexValidator(
+    GHANA_CARD_RE, "Enter the number exactly as printed on the card, e.g. GHA-123456789-0.")
+
+# ID card photos and selfies are kept OUTSIDE the public media folder and are only
+# served through a login-protected view (see identity_image in views.py).
+def private_storage():
+    return FileSystemStorage(location=settings.PRIVATE_MEDIA_ROOT, base_url=None)
+
+
+# ══════════════════════════════════════════════════════════
+#   PLATFORM: plans and schools (the paying customers)
+# ══════════════════════════════════════════════════════════
+# Features a plan can include. "live" ones are switched on and off by the plan today;
+# the others are listed on plan cards and arrive in later phases.
+PLAN_FEATURES = (
+    ('sis',             'Students, classes and enrolment',  True),
+    ('attendance',      'Daily and lesson attendance',      True),
+    ('fees',            'Fees, receipts and balances',      True),
+    ('parent_portal',   'Parent and student portals',       True),
+    ('homework',        'Homework and submissions',         True),
+    ('report_cards',    'Report cards',                     True),
+    ('online_payments', 'Online fee payment (soon)',        False),
+    ('sms',             'SMS alerts to parents (soon)',     False),
+    ('priority_support', 'Priority support',                False),
+)
+FEATURE_LABELS = {key: label for key, label, _ in PLAN_FEATURES}
+
+GHANA_REGIONS = (
+    'Ahafo', 'Ashanti', 'Bono', 'Bono East', 'Central', 'Eastern', 'Greater Accra', 'North East',
+    'Northern', 'Oti', 'Savannah', 'Upper East', 'Upper West', 'Volta', 'Western', 'Western North',
+)
+
+# Addresses no school can take, e.g. www.scadmin.app
+RESERVED_SLUGS = {
+    'www', 'app', 'api', 'admin', 'platform', 'mail', 'email', 'smtp', 'static', 'media', 'help',
+    'support', 'billing', 'pay', 'blog', 'status', 'docs', 'signup', 'login', 'auth', 'cdn', 'assets',
+    'scadmin', 'demo-admin', 'staging', 'dev',
+}
+slug_validator = RegexValidator(
+    r'^[a-z0-9](?:[a-z0-9-]{1,28}[a-z0-9])$',
+    '3 to 30 lowercase letters, numbers or hyphens. It can\'t start or end with a hyphen.')
+color_validator = RegexValidator(r'^#[0-9A-Fa-f]{6}$', 'Use a colour like #1E1B4B.')
+
+
+class Plan(models.Model):
+    """A subscription plan, e.g. Basic, Standard, Premium. Edited by the platform owner."""
+    code        = models.SlugField(max_length=20, unique=True)
+    name        = models.CharField(max_length=40)
+    tagline     = models.CharField(max_length=80, blank=True)
+    price_term  = models.DecimalField(max_digits=10, decimal_places=2, help_text='Price per term in GH₵')
+    price_year  = models.DecimalField(max_digits=10, decimal_places=2, help_text='Price per year in GH₵')
+    max_pupils  = models.PositiveIntegerField(blank=True, null=True, help_text='Leave empty for unlimited')
+    features    = models.JSONField(default=list, blank=True)
+    is_public   = models.BooleanField(default=True, help_text='Shown on the sign-up page')
+    highlighted = models.BooleanField(default=False, help_text='Marked "Most popular"')
+    sort_order  = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['sort_order', 'price_term']
+
+    def has(self, feature):
+        return feature in (self.features or [])
+
+    @property
+    def feature_labels(self):
+        return [FEATURE_LABELS[f] for f, _, _ in PLAN_FEATURES if f in (self.features or [])]
+
+    @property
+    def pupil_limit_label(self):
+        return f'Up to {self.max_pupils:,} pupils' if self.max_pupils else 'Unlimited pupils'
+
+    def __str__(self):
+        return self.name
+
+
+def school_logo_path(instance, filename):
+    return f'schools/{instance.slug}/logo/{filename}'
+
+
+class School(models.Model):
+    """One paying customer. Everything else in the database belongs to a school."""
+    TRIAL, ACTIVE, PAST_DUE, SUSPENDED = 'trial', 'active', 'past_due', 'suspended'
+    STATUS = (
+        (TRIAL,     'Trial'),
+        (ACTIVE,    'Active'),
+        (PAST_DUE,  'Past due'),
+        (SUSPENDED, 'Suspended'),
+    )
+    CYCLES = (('term', 'Termly'), ('year', 'Yearly'))
+
+    name          = models.CharField(max_length=120)
+    slug          = models.CharField(max_length=30, unique=True, validators=[slug_validator],
+                                     help_text='The school\'s web address, e.g. accrahills')
+    region        = models.CharField(max_length=30, blank=True)
+    levels        = models.JSONField(default=list, blank=True)        # e.g. ["kg", "primary", "jhs"]
+    expected_pupils = models.PositiveIntegerField(blank=True, null=True)
+    phone         = models.CharField(max_length=20, blank=True)
+    email         = models.EmailField(blank=True)
+    logo          = models.ImageField(upload_to=school_logo_path, blank=True)
+    brand_color   = models.CharField(max_length=7, default='#1E1B4B', validators=[color_validator])
+
+    plan          = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name='schools')
+    billing_cycle = models.CharField(max_length=4, choices=CYCLES, default='term')
+    status        = models.CharField(max_length=10, choices=STATUS, default=TRIAL)
+    status_changed_at = models.DateTimeField(default=timezone.now)
+    trial_ends    = models.DateField(blank=True, null=True)
+    notes         = models.TextField(blank=True, help_text='Only the platform owner sees this')
+    created_at    = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+    def save(self, *args, **kwargs):
+        self.slug = (self.slug or '').lower()
+        if self.pk:
+            old = School.objects.filter(pk=self.pk).values_list('status', flat=True).first()
+            if old and old != self.status:
+                self.status_changed_at = timezone.now()
+        super().save(*args, **kwargs)
+
+    # ── Status ──
+    @property
+    def trial_days_left(self):
+        if self.status != self.TRIAL or not self.trial_ends:
+            return None
+        return (self.trial_ends - timezone.localdate()).days
+
+    @property
+    def effective_status(self):
+        """What the school can do right now:
+           trial / active  -> everything
+           read_only       -> can sign in and look, can't change anything (unpaid, inside the grace period)
+           suspended       -> nobody can sign in
+        """
+        grace = getattr(settings, 'BILLING_GRACE_DAYS', 7)
+        today = timezone.localdate()
+        if self.status == self.SUSPENDED:
+            return 'suspended'
+        if self.status == self.TRIAL and self.trial_ends and today > self.trial_ends:
+            return 'read_only' if (today - self.trial_ends).days <= grace else 'suspended'
+        if self.status == self.PAST_DUE:
+            since = timezone.localdate(self.status_changed_at) if self.status_changed_at else today
+            return 'read_only' if (today - since).days <= grace else 'suspended'
+        return self.status
+
+    @property
+    def is_read_only(self):
+        return self.effective_status == 'read_only'
+
+    # ── Plan ──
+    def has_feature(self, feature):
+        return self.plan.has(feature)
+
+    def pupil_count(self):
+        from .tenancy import unscoped
+        with unscoped():
+            return Student.objects.filter(school=self, user__is_active=True).count()
+
+    def can_add_pupils(self, n=1):
+        limit = self.plan.max_pupils
+        return not limit or self.pupil_count() + n <= limit
+
+    def url(self, path='/', request=None):
+        """Full web address of this school, e.g. http://accrahills.localhost:8000/"""
+        domain = settings.PLATFORM_DOMAIN
+        scheme, port = 'https', ''
+        if request is not None:
+            scheme = request.scheme
+            host = request.get_host()
+            if ':' in host:
+                port = ':' + host.rsplit(':', 1)[1]
+        elif settings.DEBUG:
+            scheme = 'http'
+        return f'{scheme}://{self.slug}.{domain}{port}{path}'
+
+    @property
+    def brand_color_2(self):
+        """A slightly lighter version of the brand colour for hovers."""
+        c = self.brand_color.lstrip('#')
+        r, g, b = (int(c[i:i + 2], 16) for i in (0, 2, 4))
+        mix = lambda v: int(v + (255 - v) * 0.12)
+        return '#%02X%02X%02X' % (mix(r), mix(g), mix(b))
+
+
+# School files are kept in a folder per school.
+def _school_folder(instance):
+    return f"schools/{instance.school_id or 'platform'}"
+
+
+def profile_pic_path(instance, filename):
+    return f'{_school_folder(instance)}/profile_pics/{filename}'
+
+
+def identity_path(instance, filename):
+    return f'{_school_folder(instance)}/identity/{filename}'
+
+
+def assignment_path(instance, filename):
+    return f'{_school_folder(instance)}/assignments/{filename}'
+
+
+def submission_path(instance, filename):
+    return f'{_school_folder(instance)}/submissions/{filename}'
 
 
 # ── Custom User ──────────────────────────────────────────
-class User(AbstractUser):
+class User(AbstractUser, TenantModel):
     ROLES = (
-        ('admin',   'Admin'),
-        ('teacher', 'Teacher'),
-        ('student', 'Student'),
+        ('admin',      'Admin'),
+        ('teacher',    'Teacher'),
+        ('accountant', 'Accountant'),
+        ('student',    'Student'),
+        ('parent',     'Parent / Guardian'),
+        ('platform',   'Platform owner'),
     )
-    role           = models.CharField(max_length=10, choices=ROLES, default='admin')
+    STAFF_ROLES = ('admin', 'teacher', 'accountant')
+
+    # Usernames only need to be unique inside one school (see Meta below).
+    username       = models.CharField(
+        max_length=150, help_text='Letters, numbers and @/./+/-/_ only. Unique within your school.',
+        validators=[AbstractUser.username_validator])
+    # Empty only for platform owners, who sign in on the main address.
+    school         = models.ForeignKey('core.School', on_delete=models.CASCADE, related_name='users',
+                                       null=True, blank=True, editable=False)
+    role           = models.CharField(max_length=10, choices=ROLES, default='student')
     address        = models.TextField(max_length=200, blank=True, null=True)
     phone_number   = models.CharField(max_length=15, blank=True, null=True)
-    profile_pic    = models.ImageField(upload_to='profile_pics/', blank=True, null=True)
+    profile_pic    = models.ImageField(upload_to=profile_pic_path, blank=True, null=True)
+    currency       = models.CharField(max_length=3, choices=CURRENCIES, default='GHS')
+
+    # Sign-in security
+    failed_login_count = models.PositiveIntegerField(default=0)
+    locked_until       = models.DateTimeField(blank=True, null=True)
+    totp_secret        = models.CharField(max_length=64, blank=True)
+    two_factor_enabled = models.BooleanField(default=False)
+
+    objects = TenantUserManager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['school', 'username'], name='unique_username_per_school',
+                                    violation_error_message='That username is already taken in this school.'),
+        ]
+
+    def save(self, *args, **kwargs):
+        self._fill_school()
+        # A superuser with no school (made with `createsuperuser`) is the platform owner.
+        # A superuser inside a school (the person who signed the school up) is that school's admin.
+        if self.is_superuser:
+            self.role = 'admin' if self.school_id else 'platform'
+        super().save(*args, **kwargs)
+
+    @property
+    def is_platform_owner(self):
+        return self.role == 'platform' and self.school_id is None
+
+    @property
+    def currency_symbol(self):
+        return CURRENCY_SYMBOLS.get(self.currency, '')
+
+    @property
+    def is_school_staff(self):
+        return self.role in self.STAFF_ROLES
+
+    @property
+    def is_locked(self):
+        return bool(self.locked_until and self.locked_until > timezone.now())
+
+    @property
+    def id_verified(self):
+        v = getattr(self, 'identity', None)
+        return bool(v and v.status == IdentityVerification.VERIFIED)
+
+    @property
+    def display_name(self):
+        return self.get_full_name() or self.username
+
+    @property
+    def initials(self):
+        parts = [p for p in (self.first_name, self.last_name) if p]
+        return ''.join(p[0] for p in parts).upper() or self.username[:1].upper()
 
     def __str__(self):
-        return f"{self.username} ({self.role})"  # fixed: was self.user_type
+        return f"{self.display_name} ({self.get_role_display()})"
 
 
 # ── Teacher Profile ───────────────────────────────────────
-class Teacher(models.Model):
+class Teacher(TenantModel):
     user            = models.OneToOneField(User, on_delete=models.CASCADE)
-    employee_id     = models.CharField(max_length=20, unique=True, blank=True, null=True)
+    employee_id     = models.CharField(max_length=20, blank=True, null=True)
     qualification   = models.CharField(max_length=100, blank=True, null=True)
     date_joined     = models.DateField(auto_now_add=True)
 
-    # removed address & phone_number — already on User
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['school', 'employee_id'], name='unique_teacher_id_per_school',
+            violation_error_message='Another teacher in your school already has this staff ID.')]
 
     def __str__(self):
-        return f"Teacher: {self.user.get_full_name() or self.user.username}"
+        return self.user.display_name
+
+
+# ── Accountant / Bursar Profile ───────────────────────────
+class Accountant(TenantModel):
+    user        = models.OneToOneField(User, on_delete=models.CASCADE)
+    employee_id = models.CharField(max_length=20, blank=True, null=True)
+    date_joined = models.DateField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['school', 'employee_id'], name='unique_accountant_id_per_school',
+            violation_error_message='Another accountant in your school already has this staff ID.')]
+
+    def __str__(self):
+        return self.user.display_name
 
 
 # ── Student Profile ───────────────────────────────────────
-class Student(models.Model):
+class Student(TenantModel):
     user             = models.OneToOneField(User, on_delete=models.CASCADE)
-    admission_number = models.CharField(max_length=20, unique=True)
+    admission_number = models.CharField(max_length=20)
     date_of_birth    = models.DateField(blank=True, null=True)
     guardian_name    = models.CharField(max_length=100, blank=True, null=True)
     guardian_phone   = models.CharField(max_length=15, blank=True, null=True)
     date_admitted    = models.DateField(auto_now_add=True)
 
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['school', 'admission_number'], name='unique_admission_number_per_school',
+            violation_error_message='Another pupil in your school already has this admission number.')]
+
+    def clean(self):
+        # The school's plan sets how many pupils it can have.
+        school = self.school if self.school_id else current_school()
+        if not self.pk and school is not None and not school.can_add_pupils():
+            raise ValidationError(
+                f"Your {school.plan.name} plan allows {school.plan.max_pupils:,} pupils and the school has reached it. "
+                "Change plan in School settings to add more.")
+
+    @property
+    def current_enrollment(self):
+        """Enrollment for the current session, else the most recent one."""
+        if not hasattr(self, '_current_enrollment'):
+            qs = self.enrollment_set.select_related('class_name')
+            session = AcademicSession.current()
+            self._current_enrollment = ((qs.filter(session=session.name).first() if session else None)
+                                        or qs.order_by('-session').first())
+        return self._current_enrollment
+
+    @property
+    def current_class(self):
+        e = self.current_enrollment
+        return e.class_name if e else None
+
     def __str__(self):
-        return f"Student: {self.user.get_full_name() or self.user.username} ({self.admission_number})"
+        return f"{self.user.display_name} ({self.admission_number})"
+
+
+# ── Parent / Guardian Profile ─────────────────────────────
+class Parent(TenantModel):
+    user         = models.OneToOneField(User, on_delete=models.CASCADE)
+    relationship = models.CharField(max_length=30, blank=True, help_text="e.g. Mother, Father, Aunt")
+    occupation   = models.CharField(max_length=100, blank=True)
+    children     = models.ManyToManyField(Student, related_name='parents', blank=True)
+
+    def __str__(self):
+        return self.user.display_name
 
 
 # ── Class ─────────────────────────────────────────────────
-class Class(models.Model):
-    name          = models.CharField(max_length=50)        # e.g. "Grade 3A"
-    grade_level   = models.IntegerField()                  # e.g. 3
-    class_teacher = models.ForeignKey(
-        Teacher, on_delete=models.SET_NULL, null=True, blank=True
-    )
+CLASS_LEVELS = (
+    ('creche',  'Creche'),
+    ('nursery', 'Nursery'),
+    ('kg',      'Kindergarten'),
+    ('primary', 'Primary (Basic 1–6)'),
+    ('jhs',     'JHS'),
+)
+
+
+class Class(TenantModel):
+    LEVELS = CLASS_LEVELS
+    LEVEL_ORDER = {key: i for i, (key, _) in enumerate(LEVELS)}
+
+    name          = models.CharField(max_length=50)        # e.g. "JHS 2"
+    level         = models.CharField(max_length=10, choices=LEVELS, default='',
+                                     help_text="JHS classes also take attendance per subject.")
+    grade_level   = models.IntegerField(help_text="Year within the level, e.g. 2 for KG 2 or JHS 2.")
+    class_teacher = models.ForeignKey(Teacher, on_delete=models.SET_NULL, null=True, blank=True,
+                                      help_text="Takes the daily morning register.")
 
     class Meta:
         verbose_name_plural = "Classes"
+        # Creche → Nursery → KG → Primary → JHS, then year, then name
+        ordering = [models.Case(*[models.When(level=key, then=i) for i, (key, _) in enumerate(CLASS_LEVELS)],
+                                output_field=models.IntegerField()), 'grade_level', 'name']
+
+    @property
+    def is_jhs(self):
+        return self.level == 'jhs'
+
+    @property
+    def sort_key(self):
+        return (self.LEVEL_ORDER.get(self.level, 99), self.grade_level, self.name)
+
+    @staticmethod
+    def guess_level(name):
+        """Best guess of the level from a class name such as 'KG 2B' or 'JHS 1A'."""
+        n = (name or '').lower().replace('è', 'e')
+        if 'jhs' in n or 'junior' in n:
+            return 'jhs'
+        if 'creche' in n:
+            return 'creche'
+        if 'nursery' in n:
+            return 'nursery'
+        if 'kg' in n or 'kindergarten' in n:
+            return 'kg'
+        return 'primary'
+
+    def save(self, *args, **kwargs):
+        if not self.level:
+            self.level = self.guess_level(self.name)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.name
 
 
 # ── Subject ───────────────────────────────────────────────
-class Subject(models.Model):
+class Subject(TenantModel):
     name       = models.CharField(max_length=100)
-    code       = models.CharField(max_length=10, unique=True)
+    code       = models.CharField(max_length=10)
     class_name = models.ForeignKey(Class, on_delete=models.CASCADE, related_name='subjects')
     teacher    = models.ForeignKey(Teacher, on_delete=models.SET_NULL, null=True, blank=True)
 
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['school', 'code'], name='unique_subject_code_per_school',
+            violation_error_message='Another subject in your school already uses this code.')]
+
     def __str__(self):
-        return f"{self.name} ({self.code})"
+        return f"{self.name} · {self.class_name}"
 
 
 # ── Enrollment (Student ↔ Class) ──────────────────────────
-class Enrollment(models.Model):
+class Enrollment(TenantModel):
     student       = models.ForeignKey(Student, on_delete=models.CASCADE)
     class_name    = models.ForeignKey(Class, on_delete=models.CASCADE)
-    session       = models.CharField(max_length=20
-                                     )        # e.g. "2024/2025"
+    session       = models.CharField(max_length=20)        # e.g. "2026/2027"
     date_enrolled = models.DateField(auto_now_add=True)
 
     class Meta:
@@ -86,26 +492,58 @@ class Enrollment(models.Model):
 
 
 # ── Attendance ────────────────────────────────────────────
-class Attendance(models.Model):
-    STATUS = (
-        ('present', 'Present'),
-        ('absent',  'Absent'),
-        ('late',    'Late'),
-    )
-    student = models.ForeignKey(Student, on_delete=models.CASCADE)
-    subject = models.ForeignKey(Subject, on_delete=models.CASCADE)
-    date    = models.DateField()
-    status  = models.CharField(max_length=10, choices=STATUS, default='present')
+ATTENDANCE_STATUS = (
+    ('present', 'Present'),
+    ('absent',  'Absent'),
+    ('late',    'Late'),
+    ('excused', 'Excused'),
+)
+
+
+class DailyAttendance(TenantModel):
+    """The morning class register, taken once a day for every class (Creche to JHS 3)."""
+    STATUS     = ATTENDANCE_STATUS
+    student    = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='daily_attendance')
+    class_name = models.ForeignKey(Class, on_delete=models.CASCADE, related_name='daily_attendance')
+    date       = models.DateField()
+    status     = models.CharField(max_length=10, choices=STATUS, default='present')
+    note       = models.CharField(max_length=120, blank=True)
+    marked_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='registers_marked')
+    marked_at  = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('student', 'date')
+        ordering = ['-date']
+        verbose_name = 'Daily register entry'
+        verbose_name_plural = 'Daily register'
+
+    def __str__(self):
+        return f"{self.student} | {self.class_name} | {self.date} — {self.status}"
+
+
+class Attendance(TenantModel):
+    """Lesson attendance for one subject (JHS 1–3 only), taken by that subject's teacher."""
+    STATUS    = ATTENDANCE_STATUS
+    student   = models.ForeignKey(Student, on_delete=models.CASCADE)
+    subject   = models.ForeignKey(Subject, on_delete=models.CASCADE)
+    date      = models.DateField()
+    status    = models.CharField(max_length=10, choices=STATUS, default='present')
+    note      = models.CharField(max_length=120, blank=True)
+    marked_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='lessons_marked')
 
     class Meta:
         unique_together = ('student', 'subject', 'date')
+        verbose_name = 'Lesson attendance'
+        verbose_name_plural = 'Lesson attendance'
 
     def __str__(self):
         return f"{self.student} | {self.subject} | {self.date} — {self.status}"
 
 
 # ── Grade ─────────────────────────────────────────────────
-class Grade(models.Model):
+class Grade(TenantModel):
     TERMS = (
         ('term1', 'Term 1'),
         ('term2', 'Term 2'),
@@ -114,7 +552,10 @@ class Grade(models.Model):
     student      = models.ForeignKey(Student, on_delete=models.CASCADE)
     subject      = models.ForeignKey(Subject, on_delete=models.CASCADE)
     term         = models.CharField(max_length=10, choices=TERMS)
-    score        = models.DecimalField(max_digits=5, decimal_places=2)
+    score        = models.DecimalField(
+        max_digits=5, decimal_places=2,
+        validators=[MinValueValidator(0), MaxValueValidator(100)]
+    )
     grade_letter = models.CharField(max_length=2, blank=True)
     remarks      = models.TextField(blank=True)
 
@@ -122,13 +563,13 @@ class Grade(models.Model):
         unique_together = ('student', 'subject', 'term')
 
     def save(self, *args, **kwargs):
-        # Auto-assign grade letter on save
-        if self.score >= 90:   self.grade_letter = 'A+'
-        elif self.score >= 80: self.grade_letter = 'A'
-        elif self.score >= 70: self.grade_letter = 'B'
-        elif self.score >= 60: self.grade_letter = 'C'
-        elif self.score >= 50: self.grade_letter = 'D'
-        else:                  self.grade_letter = 'F'
+        score = float(self.score)
+        if score >= 90:   self.grade_letter = 'A+'
+        elif score >= 80: self.grade_letter = 'A'
+        elif score >= 70: self.grade_letter = 'B'
+        elif score >= 60: self.grade_letter = 'C'
+        elif score >= 50: self.grade_letter = 'D'
+        else:             self.grade_letter = 'F'
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -136,30 +577,45 @@ class Grade(models.Model):
 
 
 # ── Fee Structure ─────────────────────────────────────────
-class FeeStructure(models.Model):
+class FeeStructure(TenantModel):
     class_name  = models.ForeignKey(Class, on_delete=models.CASCADE)
-    term        = models.CharField(max_length=10)
+    term        = models.CharField(max_length=10, choices=Grade.TERMS)
     amount      = models.DecimalField(max_digits=10, decimal_places=2)
     description = models.TextField(blank=True)
 
     def __str__(self):
-        return f"{self.class_name} | {self.term} — ${self.amount}"
+        return f"{self.class_name} · {self.get_term_display()} · {self.amount:,.2f}"
 
 
 # ── Fee Payment ───────────────────────────────────────────
-class FeePayment(models.Model):
-    student       = models.ForeignKey(Student, on_delete=models.CASCADE)
-    fee_structure = models.ForeignKey(FeeStructure, on_delete=models.CASCADE)
-    amount_paid   = models.DecimalField(max_digits=10, decimal_places=2)
-    date          = models.DateField(auto_now_add=True)
+class FeePayment(TenantModel):
+    METHODS = (
+        ('cash',   'Cash'),
+        ('momo',   'Mobile Money'),
+        ('bank',   'Bank transfer'),
+        ('cheque', 'Cheque'),
+    )
+    student        = models.ForeignKey(Student, on_delete=models.CASCADE)
+    fee_structure  = models.ForeignKey(FeeStructure, on_delete=models.CASCADE)
+    amount_paid    = models.DecimalField(max_digits=10, decimal_places=2)
+    method         = models.CharField(max_length=10, choices=METHODS, default='cash')
+    reference      = models.CharField(max_length=60, blank=True, help_text="MoMo / bank transaction ID")
+    recorded_by    = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name='payments_recorded')
+    date           = models.DateField(auto_now_add=True)
     receipt_number = models.CharField(max_length=30, unique=True, blank=True)
+
+    def save(self, *args, **kwargs):
+        if not self.receipt_number:
+            self.receipt_number = f"RCP-{timezone.now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.student} | Receipt #{self.receipt_number}"
 
 
 # ── Timetable ─────────────────────────────────────────────
-class Timetable(models.Model):
+class Timetable(TenantModel):
     DAYS = (
         ('monday',    'Monday'),
         ('tuesday',   'Tuesday'),
@@ -176,5 +632,246 @@ class Timetable(models.Model):
     class Meta:
         unique_together = ('class_name', 'day', 'start_time')
 
+    def clean(self):
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
+            raise ValidationError("End time must be after start time.")
+        if self.subject_id and self.class_name_id and self.subject.class_name_id != self.class_name_id:
+            raise ValidationError("That subject belongs to a different class.")
+        if self.subject_id and self.subject.teacher_id and self.day and self.start_time and self.end_time:
+            clash = Timetable.objects.filter(
+                subject__teacher=self.subject.teacher, day=self.day,
+                start_time__lt=self.end_time, end_time__gt=self.start_time,
+            ).exclude(pk=self.pk)
+            if clash.exists():
+                raise ValidationError(f"The teacher already has a lesson at that time: {clash.first()}")
+
     def __str__(self):
-        return f"{self.class_name} | {self.subject} | {self.day} {self.start_time}–{self.end_time}"
+        return f"{self.class_name} | {self.subject.name} | {self.get_day_display()} {self.start_time:%H:%M}–{self.end_time:%H:%M}"
+
+
+# ── Academic Session ──────────────────────────────────────
+class AcademicSession(TenantModel):
+    name         = models.CharField(max_length=20)      # e.g. "2026/2027"
+    current_term = models.CharField(max_length=10, choices=Grade.TERMS, default='term1')
+    is_current   = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-name']
+        constraints = [models.UniqueConstraint(
+            fields=['school', 'name'], name='unique_session_name_per_school',
+            violation_error_message='Your school already has a session with this name.')]
+
+    def save(self, *args, **kwargs):
+        self._fill_school()
+        if self.is_current:
+            AcademicSession.objects.filter(school_id=self.school_id).exclude(pk=self.pk).update(is_current=False)
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def current(cls):
+        return cls.objects.filter(is_current=True).first()
+
+    def __str__(self):
+        return f"{self.name}{' (current)' if self.is_current else ''}"
+
+
+# ══════════════════════════════════════════════════════════
+#   SECURITY
+# ══════════════════════════════════════════════════════════
+class SchoolSettings(TenantModel):
+    """One row of settings per school, edited on the Security & settings page.
+    The row with no school holds the platform's own sign-in settings."""
+    school               = models.OneToOneField('core.School', on_delete=models.CASCADE, related_name='settings',
+                                                null=True, blank=True, editable=False)
+    school_name          = models.CharField(max_length=120, default='ScAdmin School')
+    school_motto         = models.CharField(max_length=160, blank=True, default='Every learner, accounted for.')
+    payment_instructions = models.TextField(
+        blank=True, default='Pay at the bursar\'s office or by Mobile Money to the school number. '
+                            'Your receipt appears here as soon as the payment is recorded.')
+    require_2fa_staff    = models.BooleanField(
+        default=False, verbose_name='Require 2-step sign-in for staff',
+        help_text='Admins, teachers and accountants must set up an authenticator app.')
+    require_2fa_parents  = models.BooleanField(default=False, verbose_name='Require 2-step sign-in for parents')
+    require_id_staff     = models.BooleanField(
+        default=True, verbose_name='Require Ghana Card verification for staff',
+        help_text='Staff can\'t use the system until their Ghana Card is verified. Superusers are exempt so you can never lock yourself out.')
+    lockout_threshold    = models.PositiveIntegerField(default=5, validators=[MinValueValidator(3), MaxValueValidator(20)],
+                                                       verbose_name='Lock account after this many failed sign-ins')
+    lockout_minutes      = models.PositiveIntegerField(default=15, validators=[MinValueValidator(1), MaxValueValidator(1440)])
+    session_timeout_minutes = models.PositiveIntegerField(default=30, validators=[MinValueValidator(5), MaxValueValidator(720)],
+                                                          verbose_name='Sign out after this many idle minutes')
+
+    class Meta:
+        verbose_name_plural = 'School settings'
+
+    def save(self, *args, **kwargs):
+        self._fill_school()
+        super().save(*args, **kwargs)
+        # Keep the school's name in step with the name set here
+        if self.school_id and self.school.name != self.school_name:
+            School.objects.filter(pk=self.school_id).update(name=self.school_name)
+
+    @classmethod
+    def load(cls):
+        school = current_school()
+        obj = cls.objects.filter(school=school).first()
+        if obj is None:
+            defaults = {'school_name': school.name} if school else {'school_name': 'ScAdmin'}
+            obj = cls.objects.create(school=school, **defaults)
+        return obj
+
+    def __str__(self):
+        return self.school_name
+
+
+class BackupCode(TenantModel):
+    """One-time codes for when the authenticator app isn't available. Stored hashed."""
+    school    = models.ForeignKey('core.School', on_delete=models.CASCADE, related_name='+',
+                                  null=True, blank=True, editable=False)
+    user      = models.ForeignKey(User, on_delete=models.CASCADE, related_name='backup_codes')
+    code_hash = models.CharField(max_length=128)
+    used_at   = models.DateTimeField(blank=True, null=True)
+
+
+class AuditLog(TenantModel):
+    # Empty school = something the platform owner did
+    school     = models.ForeignKey('core.School', on_delete=models.CASCADE, related_name='+',
+                                   null=True, blank=True, editable=False)
+    LEVELS = (('info', 'Info'), ('warning', 'Warning'), ('danger', 'Danger'))
+    actor      = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='audit_entries')
+    action     = models.CharField(max_length=80)
+    detail     = models.CharField(max_length=255, blank=True)
+    level      = models.CharField(max_length=10, choices=LEVELS, default='info')
+    ip_address = models.GenericIPAddressField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.created_at:%Y-%m-%d %H:%M} {self.actor or 'Unknown'}: {self.action}"
+
+
+class IdentityVerification(TenantModel):
+    PENDING, VERIFIED, REVIEW, REJECTED = 'pending', 'verified', 'review', 'rejected'
+    STATUS = (
+        (PENDING,  'Pending'),
+        (VERIFIED, 'Verified'),
+        (REVIEW,   'Needs review'),
+        (REJECTED, 'Rejected'),
+    )
+    user          = models.OneToOneField(User, on_delete=models.CASCADE, related_name='identity')
+    card_number   = models.CharField(max_length=15, validators=[ghana_card_validator])
+    date_of_birth = models.DateField(blank=True, null=True)
+    card_front    = models.ImageField(upload_to=identity_path, storage=private_storage)
+    card_back     = models.ImageField(upload_to=identity_path, storage=private_storage, blank=True)
+    selfie        = models.ImageField(upload_to=identity_path, storage=private_storage, blank=True)
+    consent_at    = models.DateTimeField()
+    status        = models.CharField(max_length=10, choices=STATUS, default=PENDING)
+    provider      = models.CharField(max_length=20, blank=True)
+    checks        = models.JSONField(default=dict, blank=True)   # e.g. {"card_found": true, "name_match": false}
+    provider_note = models.CharField(max_length=255, blank=True)
+    reason        = models.CharField(max_length=255, blank=True, help_text='Shown to the user when rejected')
+    reviewed_by   = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    reviewed_at   = models.DateTimeField(blank=True, null=True)
+    submitted_at  = models.DateTimeField(auto_now_add=True)
+    updated_at    = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+
+    @property
+    def masked_number(self):
+        n = self.card_number or ''
+        return f"{n[:8]}•••••-{n[-1:]}" if len(n) == 15 else n
+
+    def __str__(self):
+        return f"{self.user.display_name} · {self.masked_number} · {self.get_status_display()}"
+
+
+# ══════════════════════════════════════════════════════════
+#   COMMUNICATION & LEARNING
+# ══════════════════════════════════════════════════════════
+class Announcement(TenantModel):
+    AUDIENCES = (
+        ('all',      'Everyone'),
+        ('staff',    'All staff'),
+        ('teachers', 'Teachers'),
+        ('students', 'Students'),
+        ('parents',  'Parents'),
+    )
+    title      = models.CharField(max_length=140)
+    body       = models.TextField()
+    audience   = models.CharField(max_length=10, choices=AUDIENCES, default='all')
+    pinned     = models.BooleanField(default=False)
+    author     = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='announcements')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-pinned', '-created_at']
+
+    @classmethod
+    def for_user(cls, user):
+        audiences = {'all'}
+        if user.role in User.STAFF_ROLES:
+            audiences.add('staff')
+        audiences.add({'teacher': 'teachers', 'student': 'students', 'parent': 'parents'}.get(user.role, ''))
+        if user.role == 'admin':
+            return cls.objects.all()
+        return cls.objects.filter(audience__in=audiences)
+
+    def __str__(self):
+        return self.title
+
+
+class Assignment(TenantModel):
+    subject      = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name='assignments')
+    title        = models.CharField(max_length=140)
+    instructions = models.TextField(blank=True)
+    due_date     = models.DateField()
+    max_score    = models.PositiveIntegerField(default=20)
+    attachment   = models.FileField(upload_to=assignment_path, blank=True)
+    created_by   = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    created_at   = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-due_date']
+
+    @property
+    def is_overdue(self):
+        return self.due_date < timezone.localdate()
+
+    def __str__(self):
+        return f"{self.title} · {self.subject}"
+
+
+class Submission(TenantModel):
+    assignment   = models.ForeignKey(Assignment, on_delete=models.CASCADE, related_name='submissions')
+    student      = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='submissions')
+    text         = models.TextField(blank=True)
+    file         = models.FileField(upload_to=submission_path, blank=True)
+    submitted_at = models.DateTimeField(auto_now=True)
+    score        = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True)
+    feedback     = models.TextField(blank=True)
+
+    class Meta:
+        unique_together = ('assignment', 'student')
+
+    def __str__(self):
+        return f"{self.student} · {self.assignment.title}"
+
+
+class Message(TenantModel):
+    sender     = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_messages')
+    recipient  = models.ForeignKey(User, on_delete=models.CASCADE, related_name='received_messages')
+    subject    = models.CharField(max_length=140)
+    body       = models.TextField()
+    reply_to   = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='replies')
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at    = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.sender} → {self.recipient}: {self.subject}"

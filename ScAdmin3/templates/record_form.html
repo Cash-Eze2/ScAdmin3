@@ -1,0 +1,21 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}{{ title }}{% endblock %}
+{% block page_title %}{{ title }}{% endblock %}
+{% block page_subtitle %}{{ subtitle }}{% endblock %}
+{% block content %}
+<div class="card form-card">
+  {% if intro %}<div class="alert info" style="white-space:pre-line">{{ intro }}</div>{% endif %}
+  {% if empty_note %}<div class="alert warning">{{ empty_note }}</div>{% endif %}
+  <form method="post" enctype="multipart/form-data" novalidate>
+    {% csrf_token %}
+    {% include "partials/form_fields.html" %}
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{ submit_label|default:"Save" }}</button>
+      <a href="{{ cancel_url|default:'/' }}" class="btn btn-ghost">Cancel</a>
+      {% if delete_url %}<a href="{{ delete_url }}" class="btn btn-ghost danger-text" style="margin-left:auto">{% icon 'trash' 'i-sm' %} Delete</a>{% endif %}
+      {% if extra_link %}<a href="{{ extra_link.1 }}" class="link small" style="margin-left:auto">{{ extra_link.0 }} →</a>{% endif %}
+    </div>
+  </form>
+</div>
+{% endblock %}

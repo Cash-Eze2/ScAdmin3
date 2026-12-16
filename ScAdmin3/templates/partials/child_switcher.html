@@ -1,0 +1,7 @@
+{% if kids and kids|length > 1 %}
+<nav class="child-switch" aria-label="Choose a child">
+  {% for k in kids %}
+    <a href="?child={{ k.pk }}" class="{% if k.pk == child.pk %}active{% endif %}"><span class="avatar sm">{{ k.user.initials }}</span>{{ k.user.first_name|default:k.user.username }}</a>
+  {% endfor %}
+</nav>
+{% endif %}

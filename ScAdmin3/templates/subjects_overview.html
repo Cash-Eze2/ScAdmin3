@@ -1,0 +1,22 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}{% if request.user.role == 'teacher' %}My classes{% else %}Grades{% endif %}{% endblock %}
+{% block page_title %}{% if request.user.role == 'teacher' %}My classes{% else %}Grades{% endif %}{% endblock %}
+{% block page_subtitle %}Pick a subject to enter grades{% if request.user.role == 'teacher' %} or take JHS lesson attendance{% endif %}{% endblock %}
+{% block content %}
+<div class="grid grid-3">
+  {% for s in subjects %}
+  <div class="card">
+    <div class="card-head" style="margin-bottom:6px"><span class="card-title">{{ s.name }}</span>
+      {% if s.takes_attendance %}{% if s.marked_today %}<span class="badge green" style="margin-left:auto">Taken today</span>{% else %}<span class="badge gold" style="margin-left:auto">Not taken today</span>{% endif %}{% endif %}</div>
+    <div class="muted small">{{ s.class_name }} · {{ s.code }} · {{ s.student_count }} student{{ s.student_count|pluralize }}{% if request.user.role != 'teacher' %} · {{ s.teacher|default:"No teacher" }}{% endif %}</div>
+    <div class="form-actions" style="margin-top:18px">
+      {% if s.takes_attendance and request.user.role == 'teacher' %}<a class="btn btn-primary btn-sm" href="{% url 'mark_attendance' s.pk %}">{% icon 'check' 'i-sm' %} Attendance</a>{% endif %}
+      <a class="btn {% if s.takes_attendance and request.user.role == 'teacher' %}btn-light{% else %}btn-primary{% endif %} btn-sm" href="{% url 'enter_grades' s.pk %}">{% icon 'chart' 'i-sm' %} Grades</a>
+    </div>
+  </div>
+  {% empty %}
+  <div class="card" style="grid-column:1/-1"><div class="empty">{% icon 'book' %}No subjects yet.{% if request.user.role == 'admin' %} <a class="link" href="{% url 'record_create' 'subjects' %}">Add a subject</a>.{% else %} Ask the admin to assign you.{% endif %}</div></div>
+  {% endfor %}
+</div>
+{% endblock %}

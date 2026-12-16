@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% load scadmin %}
+{% block body_class %}public{% endblock %}
+{% block body %}
+<header class="pub-head">
+  <a href="/" class="brand"><span class="crest">S</span><span class="brand-name">ScAdmin</span></a>
+  <nav class="pub-nav">{% block head_links %}
+    <a href="{% url 'find_school' %}" class="link hide-sm">Sign in to your school</a>
+    <a href="{% url 'signup' %}" class="btn btn-primary btn-sm">Start free trial</a>
+  {% endblock %}</nav>
+</header>
+<main class="pub-main">
+  {% for message in messages %}<div class="alert {{ message.tags }}" role="status">{{ message }}</div>{% endfor %}
+  {% block main %}{% endblock %}
+</main>
+<footer class="pub-foot">© {% now "Y" %} ScAdmin · School management for Ghana</footer>
+{% endblock %}

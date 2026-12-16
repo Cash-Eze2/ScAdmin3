@@ -1,0 +1,31 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}{{ heading }}{% endblock %}
+{% block page_title %}{{ heading }}{% endblock %}
+{% block page_subtitle %}Monday to Friday{% endblock %}
+{% block top_actions %}{% if request.user.role == 'admin' %}
+  <a href="{% url 'record_list' 'timetable' %}" class="btn btn-light">List view</a>
+  <a href="{% url 'record_create' 'timetable' %}" class="btn btn-primary">{% icon 'plus' %} Add lesson</a>{% endif %}{% endblock %}
+{% block content %}
+{% if classes %}
+<form method="get" class="mb">
+  <select name="class" class="form-select" data-autosubmit style="max-width:260px" aria-label="Class">
+    <option value="">All classes</option>
+    {% for c in classes %}<option value="{{ c.pk }}" {% if c.pk|stringformat:"s" == selected_class %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+  </select>
+</form>
+{% endif %}
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+  {% for key, label, lessons, is_today in days %}
+  <div class="card" {% if is_today %}style="box-shadow:0 0 0 2px var(--gold),var(--shadow)"{% endif %}>
+    <div class="card-head" style="margin-bottom:10px"><span class="card-title">{{ label }}</span>{% if is_today %}<span class="badge gold" style="margin-left:auto">Today</span>{% endif %}</div>
+    <ul class="list">
+      {% for l in lessons %}
+        <li><div class="grow"><div class="title">{{ l.subject.name }}</div>
+          <div class="sub">{{ l.start_time|time:"H:i" }}–{{ l.end_time|time:"H:i" }}{% if request.user.role != 'student' and request.user.role != 'parent' %} · {{ l.class_name }}{% endif %}{% if request.user.role != 'teacher' and l.subject.teacher %} · {{ l.subject.teacher.user.display_name }}{% endif %}</div></div></li>
+      {% empty %}<li class="muted small">No lessons</li>{% endfor %}
+    </ul>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

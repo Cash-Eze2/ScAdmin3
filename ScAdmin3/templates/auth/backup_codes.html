@@ -1,0 +1,15 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Backup codes{% endblock %}
+{% block page_title %}{% if first_time %}2-step sign-in is on{% else %}New backup codes{% endif %}{% endblock %}
+{% block page_subtitle %}Save these codes somewhere safe. Each one lets you sign in once if you lose your phone.{% endblock %}
+{% block content %}
+<div class="card" style="max-width:520px">
+  <div class="alert warning">{% icon 'alert' %} You won't see these codes again. Any older codes no longer work.</div>
+  <div class="codes">{% for c in codes %}<span>{{ c }}</span>{% endfor %}</div>
+  <div class="form-actions">
+    <button class="btn btn-light" onclick="window.print()">{% icon 'printer' %} Print</button>
+    <a class="btn btn-primary" href="{% url 'login' %}">I've saved them</a>
+  </div>
+</div>
+{% endblock %}

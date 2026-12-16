@@ -1,0 +1,9 @@
+{% load scadmin %}
+<div class="plan-card {% if plan.highlighted %}featured{% endif %} {% if selected %}selected{% endif %}">
+  {% if plan.highlighted %}<span class="badge gold plan-tag">Most popular</span>{% endif %}
+  <div class="plan-name">{{ plan.name }}</div>
+  <div class="plan-price"><span class="cycle-term">GH₵ {{ plan.price_term|floatformat:"0g" }}<small>/term</small></span><span class="cycle-year">GH₵ {{ plan.price_year|floatformat:"0g" }}<small>/year</small></span></div>
+  <div class="plan-limit">{{ plan.pupil_limit_label }}</div>
+  <ul class="plan-feats">{% for f in plan.feature_labels %}<li>{% icon 'check' 'i-sm' %} {{ f }}</li>{% endfor %}</ul>
+  {% if choose %}{{ choose }}{% endif %}
+</div>

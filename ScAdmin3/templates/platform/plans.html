@@ -1,0 +1,20 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Plans{% endblock %}
+{% block page_title %}Plans{% endblock %}
+{% block page_subtitle %}What schools see on sign-up. Prices are in GH₵.{% endblock %}
+{% block top_actions %}<a href="{% url 'platform_plan_new' %}" class="btn btn-primary">{% icon 'plus' 'i-sm' %} New plan</a>{% endblock %}
+{% block content %}
+<div class="card flush"><div class="table-wrap"><table class="table stack-sm">
+  <thead><tr><th>Plan</th><th>Per term</th><th>Per year</th><th>Pupils</th><th>Schools</th><th>Shown</th><th></th></tr></thead>
+  <tbody>{% for p in plans %}<tr>
+    <td><strong>{{ p.name }}</strong>{% if p.highlighted %} <span class="badge gold">Most popular</span>{% endif %}<div class="faint small">{{ p.feature_labels|join:", " }}</div></td>
+    <td data-label="Per term">GH₵ {{ p.price_term|floatformat:"0g" }}</td>
+    <td data-label="Per year">GH₵ {{ p.price_year|floatformat:"0g" }}</td>
+    <td data-label="Pupils">{{ p.max_pupils|default:"Unlimited" }}</td>
+    <td data-label="Schools">{{ p.n_schools }}</td>
+    <td data-label="Shown">{% if p.is_public %}<span class="badge green">On sign-up</span>{% else %}<span class="badge muted">Hidden</span>{% endif %}</td>
+    <td class="right"><a class="btn btn-light btn-sm" href="{% url 'platform_plan_edit' p.pk %}">{% icon 'edit' 'i-sm' %} Edit</a></td>
+  </tr>{% empty %}<tr><td colspan="7" class="empty">No plans yet.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+{% endblock %}

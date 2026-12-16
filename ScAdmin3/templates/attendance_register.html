@@ -1,0 +1,75 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Attendance · {% if subject %}{{ subject.name }} · {% endif %}{{ klass }}{% endblock %}
+{% block page_title %}{{ klass }}{% if subject %} · {{ subject.name }}{% else %} · Morning register{% endif %}{% endblock %}
+{% block page_subtitle %}{{ day|date:"D j M Y" }}{% if period %} · {{ period.start_time|time:"H:i" }}–{{ period.end_time|time:"H:i" }}{% endif %} · {{ rows|length }} {% if klass.is_jhs %}student{% else %}pupil{% endif %}{{ rows|length|pluralize }}{% if already_marked %} · already taken, you're editing{% endif %}{% endblock %}
+{% block top_actions %}<a href="{% url 'attendance_home' %}?mode={{ mode }}&date={{ date }}" class="btn btn-light">{% icon 'back' %} All {% if mode == 'subject' %}lessons{% else %}classes{% endif %}</a>{% endblock %}
+{% block content %}
+{% if mode == 'subject' %}
+  {% if not can_edit %}<div class="alert info">You're viewing this lesson. Only {{ subject.teacher|default:"the subject teacher" }} can mark it.</div>{% endif %}
+  {% if morning_taken %}
+    {% if premarked %}<div class="alert warning">{% icon 'alert' 'i-sm' %} {{ premarked }} student{{ premarked|pluralize }} {{ premarked|pluralize:"was,were" }} absent at this morning's register, so {{ premarked|pluralize:"they're,they're" }} pre-marked. Change it if they've arrived.</div>{% endif %}
+    {% if skipped %}<div class="alert warning">{% icon 'alert' 'i-sm' %} {{ skipped }} student{{ skipped|pluralize }} {{ skipped|pluralize:"was,were" }} in school this morning but missed this lesson.</div>{% endif %}
+  {% else %}<div class="alert info">The morning register for {{ klass }} hasn't been taken yet for this day.</div>{% endif %}
+{% endif %}
+{% if future %}<div class="alert warning">That date is in the future. You can look, but saving is only allowed for today or earlier.</div>{% endif %}
+
+<div class="card flush">
+  <form method="get" class="toolbar">
+    <label for="date" class="sr-only">Date</label>
+    <input type="date" id="date" name="date" value="{{ date }}" class="form-control" data-autosubmit style="max-width:190px">
+    <div class="chips">
+      <span class="badge" style="background:var(--ink);color:#fff">Present <span data-count="present">{{ counts.present }}</span></span>
+      <span class="badge red">Absent <span data-count="absent">{{ counts.absent }}</span></span>
+      <span class="badge gold">Late <span data-count="late">{{ counts.late }}</span></span>
+      <span class="badge blue">Excused <span data-count="excused">{{ counts.excused }}</span></span>
+    </div>
+    {% if can_edit and rows %}<div class="end"><a href="#" class="link small" data-mark-all>Mark all present</a></div>{% endif %}
+  </form>
+
+  <form method="post" data-attendance>
+    {% csrf_token %}
+    <input type="hidden" name="date" value="{{ date }}">
+    <fieldset {% if not can_edit %}disabled{% endif %} class="plain">
+    <table class="table stack-sm att-table">
+      <thead><tr><th>{% if klass.is_jhs %}Student{% else %}Pupil{% endif %}</th>
+        {% if mode == 'subject' %}<th>Morning</th>{% else %}<th>Last 5 days</th>{% endif %}
+        <th>Status</th><th>Note</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr class="{% if r.skipped %}row-flag{% endif %}">
+          <td><div class="person"><span class="avatar sm">{{ r.student.user.initials }}</span>
+            <span>{{ r.student.user.display_name }}<br><span class="faint small">{{ r.student.admission_number }}</span>
+            {% if r.skipped %}<br><span class="badge gold">Missed lesson</span>{% endif %}</span></div></td>
+          {% if mode == 'subject' %}
+          <td data-label="Morning">{% if r.morning %}<span class="badge {% if r.morning == 'present' %}green{% elif r.morning == 'absent' %}red{% elif r.morning == 'late' %}gold{% else %}blue{% endif %}">{{ r.morning|capfirst }}</span>{% else %}<span class="faint small">Not taken</span>{% endif %}</td>
+          {% else %}
+          <td data-label="Last 5 days"><span class="dots" aria-label="Last 5 school days">{% for st in r.recent %}<i class="d-{{ st|default:'none' }}" title="{{ st|default:'Not taken'|capfirst }}"></i>{% endfor %}</span></td>
+          {% endif %}
+          <td class="seg-cell" data-label="">
+            <div class="seg" role="radiogroup" aria-label="Status for {{ r.student.user.display_name }}">
+              {% for value, label in statuses %}
+                <input type="radio" id="s{{ r.student.pk }}{{ value }}" name="status_{{ r.student.pk }}" value="{{ value }}" {% if value == r.status %}checked{% endif %}>
+                <label for="s{{ r.student.pk }}{{ value }}" class="{{ value }}" title="{{ label }}"><span class="full">{{ label }}</span><span class="short">{{ label|first }}</span></label>
+              {% endfor %}
+            </div>
+          </td>
+          <td data-label="Note"><input type="text" name="note_{{ r.student.pk }}" value="{{ r.note }}" maxlength="120" class="form-control form-sm" placeholder="Optional" aria-label="Note for {{ r.student.user.display_name }}"></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="empty">{% icon 'users' %}No one is enrolled in {{ klass }} for the current session.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </fieldset>
+    {% if rows and can_edit and not future %}
+    <div class="sticky-bar att-bar">
+      {% if mode == 'class' %}
+      <label class="check-inline"><input type="checkbox" name="notify_parents" class="form-check-input" checked> Message parents about absences</label>
+      {% endif %}
+      <button type="submit" class="btn btn-primary">{% icon 'check' %} {% if mode == 'subject' %}Save lesson attendance{% else %}Submit register{% endif %} ({{ rows|length }})</button>
+    </div>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

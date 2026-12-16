@@ -6,3 +6,7 @@ venv/
 media/
 *_
 \#*\#
+
+# Ghana Card photos and selfies, never commit
+private_media/
+media/

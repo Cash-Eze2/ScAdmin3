@@ -1,0 +1,62 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Security{% endblock %}
+{% block page_title %}Security{% endblock %}
+{% block page_subtitle %}Sign-in rules, locked accounts and everything that changed{% endblock %}
+{% block content %}
+<section class="grid grid-3">
+  <div class="card stat"><div class="stat-label"><span class="stat-icon">{% icon 'key' 'i-sm' %}</span>Staff with 2-step sign-in</div>
+    <div class="stat-value">{{ staff_2fa }}<span class="muted" style="font-size:18px"> / {{ staff_total }}</span></div>
+    <div class="progress light"><span style="width:{% widthratio staff_2fa staff_total|default:1 100 %}%"></span></div></div>
+  <div class="card stat"><div class="stat-label"><span class="stat-icon">{% icon 'verified' 'i-sm' %}</span>Staff with verified Ghana Card</div>
+    <div class="stat-value">{{ staff_verified }}<span class="muted" style="font-size:18px"> / {{ staff_total }}</span></div>
+    <div class="progress light gold"><span style="width:{% widthratio staff_verified staff_total|default:1 100 %}%"></span></div></div>
+  <div class="card stat"><div class="stat-label"><span class="stat-icon">{% icon 'lock' 'i-sm' %}</span>Locked accounts</div>
+    <div class="stat-value" {% if locked %}style="color:var(--red)"{% endif %}>{{ locked|length }}</div>
+    <div class="stat-note">after too many wrong passwords</div></div>
+</section>
+
+<section class="grid grid-wide mt">
+  <div class="card flush">
+    <form method="get" class="toolbar">
+      <span class="card-title" style="margin-right:auto">Audit log</span>
+      <input type="search" name="q" value="{{ q }}" placeholder="Search…" class="form-control search-field" style="max-width:220px">
+      <select name="level" class="form-select" data-autosubmit aria-label="Level" style="max-width:150px">
+        <option value="">All events</option><option value="warning" {% if level == 'warning' %}selected{% endif %}>Warnings</option><option value="danger" {% if level == 'danger' %}selected{% endif %}>Alerts</option>
+      </select>
+    </form>
+    <table class="table stack-sm">
+      <thead><tr><th>When</th><th>Who</th><th>What</th><th>IP</th></tr></thead>
+      <tbody>{% for log in page %}
+        <tr>
+          <td class="nowrap"><strong>{{ log.created_at|date:"j M, H:i" }}</strong></td>
+          <td data-label="Who">{{ log.actor.display_name|default:"—" }}</td>
+          <td data-label="What">{% if log.level == 'danger' %}<span class="badge red">!</span> {% elif log.level == 'warning' %}<span class="badge gold">!</span> {% endif %}{{ log.action }}{% if log.detail %} <span class="muted">· {{ log.detail }}</span>{% endif %}</td>
+          <td data-label="IP" class="faint">{{ log.ip_address|default:"—" }}</td>
+        </tr>
+      {% empty %}<tr><td colspan="4" class="empty">{% icon 'shield' %}No events yet.</td></tr>{% endfor %}</tbody>
+    </table>
+    {% if page.has_other_pages %}<div class="pagination"><span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span><div class="pages">
+      {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?q={{ q|urlencode }}&level={{ level }}&page={{ page.previous_page_number }}">Newer</a>{% endif %}
+      {% if page.has_next %}<a class="btn btn-light btn-sm" href="?q={{ q|urlencode }}&level={{ level }}&page={{ page.next_page_number }}">Older</a>{% endif %}</div></div>{% endif %}
+  </div>
+  <div class="stack">
+    {% if locked %}
+    <div class="card">
+      <div class="card-title">Locked accounts</div>
+      <ul class="list">{% for u in locked %}
+        <li><span class="avatar sm">{{ u.initials }}</span><div class="grow"><div class="title">{{ u.display_name }}</div><div class="sub">until {{ u.locked_until|time:"H:i" }}</div></div>
+          <form method="post" action="{% url 'unlock_user' u.pk %}">{% csrf_token %}<button class="btn btn-light btn-sm">Unlock</button></form></li>
+      {% endfor %}</ul>
+    </div>
+    {% endif %}
+    <div class="card">
+      <div class="card-title">School & sign-in rules</div>
+      <form method="post" novalidate>{% csrf_token %}
+        {% include "partials/form_fields.html" %}
+        <div class="form-actions"><button class="btn btn-primary">Save settings</button></div>
+      </form>
+    </div>
+  </div>
+</section>
+{% endblock %}

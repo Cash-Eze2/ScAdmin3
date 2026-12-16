@@ -27,11 +27,27 @@ SECRET_KEY = config('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config('DEBUG', default=False, cast=bool)
 
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv())
+# ── Schools on their own web address ──
+# Each school opens at <school>.PLATFORM_DOMAIN, e.g. accrahills.scadmin.app.
+# The main address (PLATFORM_DOMAIN itself) has the landing page, school sign-up and the
+# platform owner's console. While developing, use localhost: schools then open at
+# http://accrahills.localhost:8000 (works in Chrome, Edge and Firefox), or set lvh.me.
+PLATFORM_DOMAIN = config('PLATFORM_DOMAIN', default='localhost')
+ALLOWED_HOSTS = config('ALLOWED_HOSTS', default=f'{PLATFORM_DOMAIN},.{PLATFORM_DOMAIN},127.0.0.1', cast=Csv())
+
+# Free trial length for new schools, and how long an unpaid school stays read-only before
+# it is suspended. Nothing is ever deleted when a school is suspended.
+TRIAL_DAYS = config('TRIAL_DAYS', default=30, cast=int)
+BILLING_GRACE_DAYS = config('BILLING_GRACE_DAYS', default=7, cast=int)
+# Platform owners can see every school, so 2-step sign-in is required for them.
+PLATFORM_REQUIRE_2FA = config('PLATFORM_REQUIRE_2FA', default=True, cast=bool)
 
 
 # Application definition
 AUTH_USER_MODEL = 'core.User'
+# Usernames are unique per school, so sign-in goes through the school-aware backend.
+AUTHENTICATION_BACKENDS = ['core.backends.SchoolBackend']
+SILENCED_SYSTEM_CHECKS = ['auth.W004']   # "username isn't unique": it is, within each school
 LOGIN_URL = 'login'
 
 MEDIA_URL = '/media/'
@@ -40,7 +56,7 @@ MEDIA_ROOT = BASE_DIR / 'media'
 PRIVATE_MEDIA_ROOT = BASE_DIR / 'private_media'
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
+    'core.admin_config.PlatformAdminConfig',   # Django admin, only for the platform owner on the main address
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
@@ -51,11 +67,13 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'core.middleware.TenantMiddleware',       # which school is this? (from the web address)
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'core.middleware.SchoolStatusMiddleware', # suspended / read-only schools
     'core.security.SecurityGateMiddleware',   # idle timeout, 2-step setup, Ghana Card check
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]

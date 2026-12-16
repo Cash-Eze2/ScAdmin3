@@ -1,0 +1,41 @@
+{% extends "platform/public_base.html" %}
+{% load scadmin %}
+{% block title %}School management for Ghana{% endblock %}
+{% block main %}
+<section class="pub-hero">
+  <div>
+    <span class="badge gold">{{ trial_days }} days free · no card needed</span>
+    <h1 class="serif">Run your whole school from one calm place.</h1>
+    <p class="lead">Admissions to report cards, daily registers to fee receipts. Teachers, accountants, parents and pupils each get their own view, on any phone or laptop.</p>
+    <div class="hero-actions">
+      <a href="{% url 'signup' %}" class="btn btn-primary">Start your free trial {% icon 'arrow' 'i-sm' %}</a>
+      <a href="{% url 'find_school' %}" class="btn btn-light">Sign in to your school</a>
+    </div>
+    <div class="auth-trust dark">
+      <span>{% icon 'shield' 'i-sm' %} Ghana Card verified staff</span>
+      <span>{% icon 'lock' 'i-sm' %} 2-step sign-in</span>
+      <span>{% icon 'clock' 'i-sm' %} Every change logged</span>
+    </div>
+  </div>
+  <div class="hero pub-preview">
+    <div class="hero-label">{% icon 'wallet' 'i-sm' %} Fees collected this term</div>
+    <div class="hero-value">GH₵ 184,250</div>
+    <div class="hero-of">of GH₵ 236,000 expected</div>
+    <div class="progress"><span style="width:78%"></span></div>
+    <div class="hero-foot"><strong style="color:#fff">78%</strong> · 46 pupils owing</div>
+  </div>
+</section>
+
+<section class="pub-features grid grid-3">
+  <div class="card"><span class="stat-icon">{% icon 'check' 'i-sm' %}</span><h3>Attendance that adds up</h3><p class="muted">A morning register for every class from Creche to JHS 3, lesson attendance for JHS, and parents told the same day.</p></div>
+  <div class="card"><span class="stat-icon">{% icon 'wallet' 'i-sm' %}</span><h3>Fees without the chasing</h3><p class="muted">Fee structures per class, receipts in seconds, and a clear list of who still owes.</p></div>
+  <div class="card"><span class="stat-icon">{% icon 'book' 'i-sm' %}</span><h3>Grades and report cards</h3><p class="muted">Teachers enter scores once; report cards and parent views update themselves.</p></div>
+</section>
+
+<section class="pub-plans" id="plans">
+  <h2 class="serif">Simple plans, priced per term</h2>
+  <div class="plan-grid">
+    {% for plan in plans %}{% include "platform/plan_card.html" with plan=plan %}{% endfor %}
+  </div>
+</section>
+{% endblock %}

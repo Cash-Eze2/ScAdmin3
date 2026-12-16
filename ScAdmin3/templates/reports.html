@@ -21,7 +21,7 @@
         <td data-label="Paid" class="right nowrap">{{ r.paid|money:currency_symbol }}</td>
         <td data-label="Balance" class="right nowrap">{% if r.balance > 0 %}<strong style="color:var(--red)">{{ r.balance|money:currency_symbol }}</strong>{% else %}<span class="badge green">Paid</span>{% endif %}</td>
         <td class="actions"><a class="link small" href="{% url 'record_create' 'payments' %}?student={{ r.student.pk }}">Payment</a>
-          {% if request.user.role == 'admin' %}<a class="link small" href="{% url 'student_report_card' r.student.pk %}">Report card</a>{% endif %}</td>
+          {% if request.user.role == 'admin' and 'report_cards' in plan_features %}<a class="link small" href="{% url 'student_report_card' r.student.pk %}">Report card</a>{% endif %}</td>
       </tr>
     {% empty %}<tr><td colspan="7" class="empty">{% icon 'chart' %}{% if filter == 'owing' %}Nobody owes fees. Nice.{% else %}No students yet.{% endif %}</td></tr>{% endfor %}</tbody>
   </table>

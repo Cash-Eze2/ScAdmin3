@@ -334,3 +334,121 @@ class MessageForm(StyledFormMixin, forms.ModelForm):
             self.fields['recipient'].queryset = recipients
         self.fields['recipient'].label_from_instance = lambda u: f"{u.display_name} · {u.get_role_display()}"
         self._style()
+
+
+# ══════════════════════════════════════════════════════════
+#   SCHOOLS ON THE PLATFORM: sign-up, plans, branding
+# ══════════════════════════════════════════════════════════
+from django.contrib.auth import password_validation  # noqa: E402
+
+from .models import (  # noqa: E402
+    CLASS_LEVELS, GHANA_REGIONS, PLAN_FEATURES, RESERVED_SLUGS, Plan, School, slug_validator,
+)
+
+SIGNUP_LEVELS = CLASS_LEVELS
+
+
+def clean_school_slug(value, exclude_pk=None):
+    value = (value or '').strip().lower()
+    slug_validator(value)
+    if value in RESERVED_SLUGS:
+        raise forms.ValidationError('That address is reserved. Please choose another.')
+    qs = School.objects.filter(slug=value)
+    if exclude_pk:
+        qs = qs.exclude(pk=exclude_pk)
+    if qs.exists():
+        raise forms.ValidationError('Another school already uses that address.')
+    return value
+
+
+class SignupSchoolForm(forms.Form):
+    name = forms.CharField(label='School name', max_length=120,
+                           widget=forms.TextInput(attrs={'placeholder': 'Accra Hills Academy', 'autofocus': True}))
+    slug = forms.CharField(label='School web address', max_length=30,
+                           help_text='Lowercase letters, numbers and hyphens.',
+                           widget=forms.TextInput(attrs={'placeholder': 'accrahills', 'autocapitalize': 'none',
+                                                         'spellcheck': 'false', 'data-slug': '1'}))
+    region = forms.ChoiceField(choices=[('', 'Choose a region')] + [(r, r) for r in GHANA_REGIONS])
+    levels = forms.MultipleChoiceField(label='Levels you teach', choices=SIGNUP_LEVELS,
+                                       widget=forms.CheckboxSelectMultiple)
+    expected_pupils = forms.IntegerField(label='About how many pupils?', min_value=1, max_value=20000)
+    phone = forms.CharField(label='School phone', max_length=20, required=False)
+
+    def clean_slug(self):
+        return clean_school_slug(self.cleaned_data.get('slug'))
+
+
+class SignupPlanForm(forms.Form):
+    plan = forms.ModelChoiceField(queryset=Plan.objects.none(), widget=forms.RadioSelect, empty_label=None)
+    billing_cycle = forms.ChoiceField(choices=School.CYCLES, initial='term', widget=forms.RadioSelect)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['plan'].queryset = Plan.objects.filter(is_public=True)
+
+
+class SignupAdminForm(forms.Form):
+    first_name = forms.CharField(max_length=150)
+    last_name = forms.CharField(max_length=150)
+    email = forms.EmailField(help_text='Sign-in alerts and password resets go here.')
+    username = forms.CharField(max_length=150, help_text='You sign in with this.',
+                               widget=forms.TextInput(attrs={'autocapitalize': 'none'}))
+    password1 = forms.CharField(label='Password', widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}))
+    password2 = forms.CharField(label='Repeat password', widget=forms.PasswordInput(attrs={'autocomplete': 'new-password'}))
+    agree = forms.BooleanField(label='I agree to the ScAdmin terms and confirm I may manage this school\'s data.')
+
+    def clean_username(self):
+        value = self.cleaned_data['username'].strip()
+        User.username_validator(value)
+        return value
+
+    def clean(self):
+        data = super().clean()
+        p1, p2 = data.get('password1'), data.get('password2')
+        if p1 and p2 and p1 != p2:
+            self.add_error('password2', 'The two passwords don\'t match.')
+        elif p1:
+            try:
+                password_validation.validate_password(
+                    p1, User(username=data.get('username', ''), email=data.get('email', ''),
+                             first_name=data.get('first_name', ''), last_name=data.get('last_name', '')))
+            except forms.ValidationError as e:
+                self.add_error('password1', e)
+        return data
+
+
+class PlanForm(forms.ModelForm):
+    features = forms.MultipleChoiceField(choices=[(k, l) for k, l, _ in PLAN_FEATURES],
+                                         widget=forms.CheckboxSelectMultiple, required=False)
+
+    class Meta:
+        model = Plan
+        fields = ['name', 'code', 'tagline', 'price_term', 'price_year', 'max_pupils', 'features',
+                  'sort_order', 'is_public', 'highlighted']
+
+
+class SchoolAccountForm(forms.ModelForm):
+    """What the platform owner can change about a school."""
+    class Meta:
+        model = School
+        fields = ['name', 'plan', 'billing_cycle', 'status', 'trial_ends', 'notes']
+        widgets = {'trial_ends': forms.DateInput(attrs={'type': 'date'}),
+                   'notes': forms.Textarea(attrs={'rows': 3})}
+
+
+class BrandingForm(forms.ModelForm):
+    """What a school admin can change about their own school."""
+    school_motto = forms.CharField(max_length=200, required=False, label='Motto')
+
+    class Meta:
+        model = School
+        fields = ['name', 'logo', 'brand_color', 'phone', 'email']
+        labels = {'name': 'School name', 'brand_color': 'Brand colour'}
+        widgets = {'brand_color': forms.TextInput(attrs={'type': 'color'})}
+        help_texts = {'logo': 'PNG or JPG, up to 2 MB. Shown on the sign-in page, sidebar and receipts.'}
+
+    def clean_logo(self):
+        logo = self.cleaned_data.get('logo')
+        if logo and hasattr(logo, 'size') and logo.size > 2 * 1024 * 1024:
+            raise forms.ValidationError('The logo must be 2 MB or smaller.')
+        return logo

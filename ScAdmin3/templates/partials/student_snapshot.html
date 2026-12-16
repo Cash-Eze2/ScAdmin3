@@ -15,13 +15,15 @@
     <div class="stat-value" style="font-size:22px">{{ best.subject.name|default:"—" }}</div>
     <div class="stat-note">{% if best %}{{ best.score|floatformat:0 }}% · {{ best.grade_letter }}{% else %}No results yet{% endif %}</div>
   </a>
+{% if 'homework' in plan_features %}
   <a class="card stat" href="{% url 'homework' %}">
     <div class="stat-label"><span class="stat-icon">{% icon 'clip' 'i-sm' %}</span>Homework</div>
     <div class="stat-value">{{ homework|length }}</div>
     <div class="stat-note">recent or coming up</div>
-  </a>
+  </a>{% endif %}
 </section>
 <section class="grid grid-2 mt">
+{% if 'homework' in plan_features %}
   <div class="card">
     <div class="card-head"><span class="card-title">Homework</span><a class="link small" href="{% url 'homework' %}">All homework</a></div>
     <ul class="list">
@@ -33,8 +35,9 @@
       {% empty %}<li class="muted">No homework right now.</li>{% endfor %}
     </ul>
   </div>
+  {% endif %}
   <div class="card">
-    <div class="card-head"><span class="card-title">Latest results</span><a class="link small" href="{% url 'report_card' %}">Report card</a></div>
+    <div class="card-head"><span class="card-title">Latest results</span>{% if 'report_cards' in plan_features %}<a class="link small" href="{% url 'report_card' %}">Report card</a>{% endif %}</div>
     <ul class="list">
       {% for g in recent_grades %}
         <li><div class="grow"><div class="title">{{ g.subject.name }}</div><div class="sub">{{ g.get_term_display }}</div></div>

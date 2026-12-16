@@ -3,14 +3,23 @@ Fills the database with demo data so you can click around.
 Usage:  python manage.py seed
 Every demo account's password is: demo12345
 
+It makes two demo schools with the same usernames, to show that schools never see each other:
+    Accra Hills Academy   http://accrahills.localhost:8000   (Premium, paid)
+    Kumasi Ridge School   http://kumasiridge.localhost:8000  (Basic, on trial)
+and a platform owner, "owner", who signs in at http://localhost:8000/platform/sign-in/
+
 Demo staff get a verified Ghana Card record (no photos) so they can sign in straight away.
 Real staff verify their own card the first time they sign in.
 """
 import datetime
 import random
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
+
+from core.models import Plan, School
+from core.tenancy import use_school
 
 from core.models import (
     User, Teacher, Student, Parent, Accountant, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
@@ -43,11 +52,35 @@ class Command(BaseCommand):
             'provider_note': 'Demo account, verified by the seed command.',
         })
 
+    DEMO_SCHOOLS = (
+        ('accrahills', 'Accra Hills Academy', 'Greater Accra', 'premium', School.ACTIVE),
+        ('kumasiridge', 'Kumasi Ridge School', 'Ashanti', 'basic', School.TRIAL),
+    )
+
     def handle(self, *args, **options):
+        owner = User.objects.filter(username='owner', school__isnull=True).first()
+        if not owner:
+            owner = User(username='owner', role='platform', first_name='Platform', last_name='Owner',
+                         email='owner@demo.scadmin', is_staff=True)
+            owner.set_password(PASSWORD)
+            owner.save()
+        for slug, name, region, plan_code, status in self.DEMO_SCHOOLS:
+            school = School.objects.filter(slug=slug).first()
+            if not school:
+                school = School.objects.create(
+                    name=name, slug=slug, region=region, plan=Plan.objects.get(code=plan_code), status=status,
+                    levels=['creche', 'nursery', 'kg', 'primary', 'jhs'],
+                    trial_ends=timezone.localdate() + datetime.timedelta(days=12) if status == School.TRIAL else None)
+            with use_school(school):
+                self.fill(school)
+            self.stdout.write(f'  {name}: http://{slug}.{settings.PLATFORM_DOMAIN}:8000/')
+        self.stdout.write(f'  Platform console: http://{settings.PLATFORM_DOMAIN}:8000/platform/sign-in/  (owner / {PASSWORD})')
+
+    def fill(self, tenant):
         random.seed(7)
         school = SchoolSettings.load()
-        if school.school_name == 'ScAdmin School':
-            school.school_name = 'Accra Hills Academy'
+        if school.school_name != tenant.name:
+            school.school_name = tenant.name
             school.save()
         session, _ = AcademicSession.objects.get_or_create(
             name='2025/2026', defaults={'is_current': True, 'current_term': 'term1'})

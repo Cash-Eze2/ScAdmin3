@@ -12,8 +12,14 @@ from .models import User
 from . import security as sec
 
 
+def login_page(request):
+    """The sign-in page for this address: the school's, or the platform owner's."""
+    return 'login' if getattr(request, 'school', None) is not None else 'platform_login'
+
+
 def redirect_by_role(user):
     return redirect({
+        'platform': 'platform_home',
         'admin': 'admin_dashboard',
         'teacher': 'teacher_dashboard',
         'accountant': 'fees_overview',
@@ -41,7 +47,7 @@ def find_user(identifier):
 
 
 def finish_login(request, user, remember=False):
-    login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+    login(request, user, backend='core.backends.SchoolBackend')
     request.session.pop(sec.PENDING_KEY, None)
     sec.clear_failed_logins(user)
     sec.audit(request, 'Signed in', user.username)
@@ -56,6 +62,10 @@ def finish_login(request, user, remember=False):
 
 
 def user_login(request):
+    # The main address's home page is the ScAdmin landing page, not a sign-in form.
+    if getattr(request, 'school', None) is None and request.path == '/':
+        from .platform_views import landing
+        return landing(request)
     if request.user.is_authenticated:
         return redirect_by_role(request.user)
 
@@ -89,17 +99,18 @@ def user_login(request):
             else:
                 return finish_login(request, authed)
 
-    return render(request, 'auth/login.html', {'identifier': identifier, 'next': nxt})
+    return render(request, 'auth/login.html', {'identifier': identifier, 'next': nxt,
+                                               'platform_login': getattr(request, 'school', None) is None})
 
 
 def two_factor_verify(request):
     user = User.objects.filter(pk=request.session.get(sec.PENDING_KEY)).first()
     if not user:
-        return redirect('login')
+        return redirect(login_page(request))
     if user.is_locked:
         request.session.pop(sec.PENDING_KEY, None)
         messages.error(request, 'Too many failed attempts. This account is locked for a while.')
-        return redirect('login')
+        return redirect(login_page(request))
     use_backup = request.GET.get('backup') == '1' or request.POST.get('mode') == 'backup'
     if request.method == 'POST':
         code = request.POST.get('code', '')
@@ -112,7 +123,7 @@ def two_factor_verify(request):
         if sec.register_failed_login(request, user):
             request.session.pop(sec.PENDING_KEY, None)
             messages.error(request, "Too many wrong codes. The account is now locked for a while.")
-            return redirect('login')
+            return redirect(login_page(request))
         messages.error(request, "That code didn't work. Check the time on your phone and try again.")
     return render(request, 'auth/two_factor_verify.html', {'use_backup': use_backup, 'pending_user': user})
 
@@ -175,4 +186,4 @@ def user_logout(request):
     if request.user.is_authenticated:
         sec.audit(request, 'Signed out', request.user.username)
     logout(request)
-    return redirect('login')
+    return redirect(login_page(request))

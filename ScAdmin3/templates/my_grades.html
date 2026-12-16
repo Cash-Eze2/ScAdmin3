@@ -3,13 +3,13 @@
 {% block title %}Results{% endblock %}
 {% block page_title %}{% if child %}{{ child.user.first_name }}'s results{% else %}My results{% endif %}{% endblock %}
 {% block page_subtitle %}All terms{% endblock %}
-{% block top_actions %}<a href="{% url 'report_card' %}" class="btn btn-primary">{% icon 'printer' %} Report card</a>{% endblock %}
+{% block top_actions %}{% if 'report_cards' in plan_features %}<a href="{% url 'report_card' %}" class="btn btn-primary">{% icon 'printer' %} Report card</a>{% endif %}{% endblock %}
 {% block content %}
 {% include "partials/child_switcher.html" %}
 {% for key, label, grades, avg in by_term %}
 <div class="card flush mb">
   <div class="card-head"><span class="card-title">{{ label }}</span><span class="badge {{ avg|pct_class }}" style="margin-left:auto">Average {{ avg }}%</span>
-    <a class="link small" href="{% url 'report_card' %}?term={{ key }}" style="margin-left:12px">Report card</a></div>
+    {% if 'report_cards' in plan_features %}<a class="link small" href="{% url 'report_card' %}?term={{ key }}" style="margin-left:12px">Report card</a>{% endif %}</div>
   <table class="table stack-sm">
     <thead><tr><th>Subject</th><th>Score</th><th>Grade</th><th>Remarks</th></tr></thead>
     <tbody>{% for g in grades %}

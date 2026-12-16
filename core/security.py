@@ -11,6 +11,7 @@ from datetime import timedelta
 import pyotp
 import qrcode
 import qrcode.image.svg
+from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core import signing
 from django.shortcuts import redirect
@@ -61,6 +62,8 @@ def clear_failed_logins(user):
 
 # ── 2-step sign-in ────────────────────────────────────────
 def two_factor_required(user):
+    if user.role == 'platform':
+        return settings.PLATFORM_REQUIRE_2FA
     cfg = SchoolSettings.load()
     if user.role in ('admin', 'teacher', 'accountant'):
         return cfg.require_2fa_staff

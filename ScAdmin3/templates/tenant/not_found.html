@@ -1,0 +1,9 @@
+{% extends "platform/public_base.html" %}
+{% block title %}School not found{% endblock %}
+{% block main %}
+<div class="card pub-narrow">
+  <h1 class="serif">We couldn't find that school</h1>
+  <p class="muted">There's no school at <strong>{{ slug|default:"this address" }}.{{ platform_domain }}</strong>. Check the spelling, or look it up.</p>
+  <a class="btn btn-primary btn-block" href="{{ find_url }}">Find my school</a>
+</div>
+{% endblock %}

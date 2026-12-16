@@ -4,8 +4,8 @@
 <div class="app">
   <aside class="sidebar" aria-label="Main navigation">
     <a href="{% url 'login' %}" class="brand">
-      <span class="crest">{{ school.school_name|first|default:"S" }}</span>
-      <span><span class="brand-name">ScAdmin</span><br><span class="brand-sub">{{ school.school_name }}</span></span>
+      {% include "partials/crest.html" %}
+      <span><span class="brand-name">ScAdmin</span><br><span class="brand-sub">{% if request.user.role == 'platform' %}Platform console{% else %}{{ school.school_name }}{% endif %}</span></span>
     </a>
     {% for group, links in nav_groups %}
     <div class="nav-group">
@@ -37,7 +37,7 @@
   <div class="main">
     <header class="topbar">
       <button class="icon-btn menu-btn" data-drawer-toggle aria-label="Open menu">{% icon 'menu' 'i-lg' %}</button>
-      <a href="{% url 'login' %}" class="mobile-brand"><span class="crest">{{ school.school_name|first|default:"S" }}</span><span class="brand-name">ScAdmin</span></a>
+      <a href="{% url 'login' %}" class="mobile-brand">{% include "partials/crest.html" %}<span class="brand-name">ScAdmin</span></a>
       {% if request.user.role == 'admin' or request.user.role == 'accountant' %}
       <form class="search" method="get" action="{% url 'record_list' 'students' %}" role="search">
         {% icon 'search' %}<input type="search" name="q" placeholder="Search students by name or admission number…" aria-label="Search students">
@@ -62,6 +62,7 @@
       </div>
       {% endblock %}
 
+      {% if tenant_banner %}<div class="alert {{ tenant_banner.0 }} plan-banner" role="status">{{ tenant_banner.1 }}{% if request.user.role == 'admin' %} <a class="link" href="{% url 'school_settings' %}?tab=plan">School &amp; plan →</a>{% endif %}</div>{% endif %}
       {% for message in messages %}
         <div class="alert {{ message.tags }}" role="status">{{ message }}</div>
       {% endfor %}

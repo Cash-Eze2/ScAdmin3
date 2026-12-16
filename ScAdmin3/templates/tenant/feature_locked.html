@@ -1,0 +1,12 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Not on your plan{% endblock %}
+{% block page_title %}{{ feature }}{% endblock %}
+{% block page_subtitle %}Not included in the {{ tenant.plan.name }} plan{% endblock %}
+{% block content %}
+<div class="card form-card">
+  <div class="empty">{% icon 'lock' %}{% if plans %}{{ feature }} is included in the {% for p in plans %}{{ p.name }}{% if not forloop.last %} or {% endif %}{% endfor %} plan.{% else %}{{ feature }} isn't available yet.{% endif %}</div>
+  {% if request.user.role == 'admin' %}<div class="form-actions" style="justify-content:center"><a class="btn btn-primary" href="{% url 'school_settings' %}?tab=plan">See plans</a></div>
+  {% else %}<p class="muted center">Ask your school's admin about upgrading.</p>{% endif %}
+</div>
+{% endblock %}

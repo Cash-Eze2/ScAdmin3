@@ -1,0 +1,75 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}School & plan{% endblock %}
+{% block page_title %}School &amp; plan{% endblock %}
+{% block page_subtitle %}<a class="link" href="{{ school_url }}">{{ tenant.slug }}.{{ platform_domain }}</a>{% endblock %}
+{% block content %}
+<div class="tabs mb">
+  <a class="tab {% if tab != 'plan' %}active{% endif %}" href="?tab=branding">Branding</a>
+  <a class="tab {% if tab == 'plan' %}active{% endif %}" href="?tab=plan">Plan &amp; billing</a>
+</div>
+
+{% if tab == 'plan' %}
+<section class="grid grid-hero">
+  <div class="hero">
+    <div class="hero-label">{% icon 'card' 'i-sm' %} Your plan</div>
+    <div class="hero-value">{{ tenant.plan.name }}</div>
+    <div class="hero-of">GH₵ {% if tenant.billing_cycle == 'year' %}{{ tenant.plan.price_year|floatformat:"0g" }} per year{% else %}{{ tenant.plan.price_term|floatformat:"0g" }} per term{% endif %}</div>
+    <div class="hero-foot">{% include "platform/status_badge.html" with s=tenant %}
+      {% if tenant.trial_ends and tenant.status == 'trial' %}<span>Trial ends {{ tenant.trial_ends|date:"j M Y" }}</span>{% endif %}</div>
+  </div>
+  <div class="grid grid-3">
+    <div class="card stat"><div class="stat-label"><span class="stat-icon">{% icon 'users' 'i-sm' %}</span>Pupils</div>
+      <div class="stat-value">{{ usage.pupils }}{% if usage.limit %}<span class="muted" style="font-size:18px"> / {{ usage.limit }}</span>{% endif %}</div>
+      {% if usage.limit %}<div class="progress light {% if usage.pct >= 90 %}gold{% endif %}"><span style="width:{{ usage.pct }}%"></span></div>{% else %}<div class="stat-note">no limit</div>{% endif %}</div>
+    <div class="card stat"><div class="stat-label"><span class="stat-icon">{% icon 'teacher' 'i-sm' %}</span>Staff</div><div class="stat-value">{{ usage.staff }}</div></div>
+    <div class="card stat"><div class="stat-label"><span class="stat-icon">{% icon 'family' 'i-sm' %}</span>Parents</div><div class="stat-value">{{ usage.parents }}</div></div>
+  </div>
+</section>
+
+<section class="card mt">
+  <div class="card-title">{% if tenant.status == 'trial' %}Try a different plan{% else %}Plans{% endif %}</div>
+  <div class="plan-grid" data-cycle="{{ tenant.billing_cycle }}">
+    {% for plan in plans %}
+    <div class="plan-card {% if plan.highlighted %}featured{% endif %} {% if plan.pk == tenant.plan_id %}selected{% endif %}">
+      {% if plan.highlighted %}<span class="badge gold plan-tag">Most popular</span>{% endif %}
+      <div class="plan-name">{{ plan.name }}</div>
+      <div class="plan-price"><span class="cycle-term">GH₵ {{ plan.price_term|floatformat:"0g" }}<small>/term</small></span><span class="cycle-year">GH₵ {{ plan.price_year|floatformat:"0g" }}<small>/year</small></span></div>
+      <div class="plan-limit">{{ plan.pupil_limit_label }}</div>
+      <ul class="plan-feats">{% for f in plan.feature_labels %}<li>{% icon 'check' 'i-sm' %} {{ f }}</li>{% endfor %}</ul>
+      {% if plan.pk == tenant.plan_id %}<span class="btn btn-light btn-block" aria-disabled="true">Current plan</span>
+      {% elif tenant.status == 'trial' %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="change_plan"><input type="hidden" name="plan" value="{{ plan.pk }}"><button class="btn btn-primary btn-block">Switch to {{ plan.name }}</button></form>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="small muted mt">Paying online with Mobile Money or card through Paystack is coming in the next update. Until then, ScAdmin will send you an invoice before your trial ends. To change a paid plan, contact ScAdmin support.</p>
+</section>
+
+<section class="card mt">
+  <div class="card-title">Invoices</div>
+  <div class="empty">{% icon 'wallet' %}No invoices yet. They'll appear here once you start paying.</div>
+</section>
+
+{% else %}
+<section class="grid grid-wide">
+  <div class="card">
+    <div class="card-title">Branding</div>
+    <p class="muted small">Shown on your sign-in page, the sidebar, receipts and report cards.</p>
+    <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
+      <input type="hidden" name="action" value="branding">
+      {% include "partials/form_fields.html" %}
+      <div class="form-actions"><button class="btn btn-primary">Save branding</button></div>
+    </form>
+    {% if tenant.logo %}<form method="post" class="mt-sm">{% csrf_token %}<input type="hidden" name="action" value="remove_logo"><button class="link-btn link-danger">Remove logo</button></form>{% endif %}
+  </div>
+  <div class="card">
+    <div class="card-title">Preview</div>
+    <div class="brand-preview" style="background:{{ tenant.brand_color }}">
+      {% include "partials/crest.html" %}
+      <div><div class="brand-name">{{ tenant.name }}</div><div class="brand-sub">{{ school.school_motto|default:"Your motto here" }}</div></div>
+    </div>
+    <p class="small muted mt">Your school's sign-in page: <a class="link" href="{{ school_url }}">{{ tenant.slug }}.{{ platform_domain }}</a>. The address can't be changed yourself; ask ScAdmin support if you need a new one.</p>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

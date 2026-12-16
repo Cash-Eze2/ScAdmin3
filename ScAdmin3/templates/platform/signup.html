@@ -1,0 +1,80 @@
+{% extends "platform/public_base.html" %}
+{% load scadmin %}
+{% block title %}Start your free trial{% endblock %}
+{% block head_links %}<span class="muted hide-sm">Already have a school?</span> <a href="{% url 'find_school' %}" class="btn btn-light btn-sm">Sign in</a>{% endblock %}
+{% block main %}
+<div class="signup">
+  <div class="signup-main">
+    <ol class="steps mb">
+      {% for n, label in "1:School,2:Plan,3:Admin account"|split_pairs %}
+      <li class="{% if step > n %}done{% elif step == n %}current{% endif %}"><span class="dot">{% if step > n %}{% icon 'check' 'i-sm' %}{% else %}{{ n }}{% endif %}</span><span>{{ label }}</span></li>
+      {% endfor %}
+    </ol>
+
+    <form method="post" novalidate>
+      {% csrf_token %}
+      {% if step == 1 %}
+        <h1 class="serif signup-title">Tell us about your school</h1>
+        <p class="muted">Takes two minutes. You get {{ trial_days }} days free, no card needed.</p>
+        {% if form.non_field_errors %}<div class="alert error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+        <div class="form-grid">
+          <div class="form-field full {% if form.name.errors %}has-error{% endif %}"><label for="id_name">School name</label>{{ form.name }}{% for e in form.name.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</div>
+          <div class="form-field full {% if form.slug.errors %}has-error{% endif %}">
+            <label for="id_slug">School web address</label>
+            <div class="slug-input">{{ form.slug }}<span class="slug-suffix">.{{ platform_domain }}</span></div>
+            <small class="help" id="slug-status" data-check-url="{% url 'signup_check_slug' %}">Lowercase letters, numbers and hyphens.</small>
+            {% for e in form.slug.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
+          </div>
+          <div class="form-field {% if form.region.errors %}has-error{% endif %}"><label for="id_region">Region</label>{{ form.region }}{% for e in form.region.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</div>
+          <div class="form-field {% if form.expected_pupils.errors %}has-error{% endif %}"><label for="id_expected_pupils">About how many pupils?</label>{{ form.expected_pupils }}{% for e in form.expected_pupils.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</div>
+          <div class="form-field full {% if form.levels.errors %}has-error{% endif %}"><label>Levels you teach</label>
+            <div class="check-chips">{% for c in form.levels %}<label class="check-chip">{{ c.tag }} {{ c.choice_label }}</label>{% endfor %}</div>
+            {% for e in form.levels.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</div>
+          <div class="form-field"><label for="id_phone">School phone <span class="faint">(optional)</span></label>{{ form.phone }}</div>
+        </div>
+        <div class="form-actions"><button class="btn btn-primary">Continue to plan {% icon 'arrow' 'i-sm' %}</button></div>
+
+      {% elif step == 2 %}
+        <h1 class="serif signup-title">Choose a plan for {{ data.school.name }}</h1>
+        <div class="seg cycle-switch" role="radiogroup" aria-label="Billing">
+          {% for c in form.billing_cycle %}<label class="seg-link {% if c.data.selected %}active{% endif %}">{{ c.tag }} {{ c.choice_label }}{% if c.data.value == 'year' %} <span class="badge green">save 15%</span>{% endif %}</label>{% endfor %}
+        </div>
+        {% for e in form.plan.errors %}<div class="alert error">{{ e }}</div>{% endfor %}
+        <div class="plan-grid" data-cycle="{{ form.billing_cycle.value|default:'term' }}">
+          {% for c in form.plan %}{% with plan=plans|get_plan:c.data.value %}
+          <label class="plan-card {% if plan.highlighted %}featured{% endif %} {% if c.data.selected %}selected{% endif %}">
+            {{ c.tag }}
+            {% if plan.highlighted %}<span class="badge gold plan-tag">Most popular</span>{% endif %}
+            <div class="plan-name">{{ plan.name }}</div>
+            <div class="plan-price"><span class="cycle-term">GH₵ {{ plan.price_term|floatformat:"0g" }}<small>/term</small></span><span class="cycle-year">GH₵ {{ plan.price_year|floatformat:"0g" }}<small>/year</small></span></div>
+            <div class="plan-limit">{{ plan.pupil_limit_label }}</div>
+            <ul class="plan-feats">{% for f in plan.feature_labels %}<li>{% icon 'check' 'i-sm' %} {{ f }}</li>{% endfor %}</ul>
+            <span class="btn btn-light btn-block plan-choose"><span class="when-off">Choose</span><span class="when-on">Chosen</span></span>
+          </label>
+          {% endwith %}{% endfor %}
+        </div>
+        {% if suggested %}<p class="small muted">For about {{ data.school.expected_pupils }} pupils we suggest {{ suggested.name }}. You can change plan any time during the trial.</p>{% endif %}
+        <p class="small muted">{{ trial_days }} days free. No card needed. Online payment with Mobile Money or card through Paystack is coming next; until then ScAdmin will invoice you.</p>
+        <div class="form-actions"><a href="{% url 'signup' %}" class="btn btn-ghost">← Back</a><button class="btn btn-primary">Continue to admin account {% icon 'arrow' 'i-sm' %}</button></div>
+
+      {% else %}
+        <h1 class="serif signup-title">Create your admin account</h1>
+        <p class="muted">You'll be the first admin of {{ data.school.name }}. You can add teachers, accountants and other admins afterwards.</p>
+        {% include "partials/form_fields.html" %}
+        <div class="form-actions"><a href="{% url 'signup_step' 2 %}" class="btn btn-ghost">← Back</a><button class="btn btn-primary">Create my school</button></div>
+      {% endif %}
+    </form>
+  </div>
+
+  <aside class="hero signup-summary">
+    <div class="hero-label">Your school address</div>
+    <div class="summary-address"><span><strong id="summary-slug">{{ slug_preview|default:"yourschool" }}</strong>.{{ platform_domain }}</span>
+      {% if data.school.slug %}<span class="badge green">{% icon 'check' 'i-sm' %} Available</span>{% endif %}</div>
+    <dl class="summary-list">
+      <dt>School</dt><dd>{{ data.school.name|default:"—" }}{% if data.school.region %}<span>{{ data.school.region }}</span>{% endif %}</dd>
+      <dt>Plan</dt><dd>{% if plan %}{{ plan.name }}<span>GH₵ {% if data.plan.billing_cycle == 'year' %}{{ plan.price_year|floatformat:"0g" }} per year{% else %}{{ plan.price_term|floatformat:"0g" }} per term{% endif %} after trial</span>{% elif suggested %}{{ suggested.name }}<span>suggested</span>{% else %}—{% endif %}</dd>
+      <dt>Free trial</dt><dd>{{ trial_days }} days<span>no card needed</span></dd>
+    </dl>
+  </aside>
+</div>
+{% endblock %}

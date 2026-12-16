@@ -1,0 +1,13 @@
+{% extends "platform/public_base.html" %}
+{% load scadmin %}
+{% block title %}Your school is ready{% endblock %}
+{% block main %}
+<div class="card pub-narrow center">
+  <span class="stat-icon big">{% icon 'check' %}</span>
+  <h1 class="serif">{{ new_school.name }} is ready</h1>
+  <p class="muted">Your school's own address is</p>
+  <p class="summary-address dark"><strong>{{ new_school.slug }}</strong>.{{ platform_domain }}</p>
+  <p class="muted small">Bookmark it and share it with your staff. Your free trial ends on {{ new_school.trial_ends|date:"j M Y" }}.</p>
+  <a class="btn btn-primary btn-block" href="{{ school_url }}">Open {{ new_school.name }} and sign in</a>
+</div>
+{% endblock %}

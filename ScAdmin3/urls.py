@@ -23,7 +23,7 @@ from django.conf.urls.static import static
 
 urlpatterns = [
     # Django admin uses the app's own sign-in, so 2-step sign-in and lockout apply there too.
-    path('admin/login/', RedirectView.as_view(url='/?next=/admin/', query_string=False)),
+    path('admin/login/', RedirectView.as_view(url='/platform/sign-in/?next=/admin/', query_string=False)),
     path('admin/', admin.site.urls),
     path('', include('core.urls')),
 ]

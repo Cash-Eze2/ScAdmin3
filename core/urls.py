@@ -1,12 +1,30 @@
 from django.urls import path
 from django.contrib.auth import views as auth_views
-from . import views, auth_views as sign_in
+from . import views, auth_views as sign_in, platform_views as platform, school_views
 
 urlpatterns = [
     # ── Sign in / out ──
-    path('',                 sign_in.user_login,        name='login'),     # root page = sign in
+    # On a school's address the root page is its sign-in; on the main address it's the landing page.
+    path('',                 sign_in.user_login,        name='login'),
     path('login/verify/',    sign_in.two_factor_verify, name='two_factor_verify'),
     path('logout/',          sign_in.user_logout,       name='logout'),
+
+    # ── Main address only: sign-up and the platform owner's console ──
+    path('signup/',                  platform.signup,      name='signup'),
+    path('signup/step/<int:step>/',  platform.signup,      name='signup_step'),
+    path('signup/check-address/',    platform.check_slug,  name='signup_check_slug'),
+    path('signup/done/',             platform.signup_done, name='signup_done'),
+    path('find-school/',             platform.find_school, name='find_school'),
+    path('platform/sign-in/',        sign_in.user_login,   name='platform_login'),
+    path('platform/',                platform.platform_home,      name='platform_home'),
+    path('platform/schools/<int:pk>/', platform.platform_school,  name='platform_school'),
+    path('platform/plans/',          platform.platform_plans,     name='platform_plans'),
+    path('platform/plans/new/',      platform.platform_plan_edit, name='platform_plan_new'),
+    path('platform/plans/<int:pk>/', platform.platform_plan_edit, name='platform_plan_edit'),
+    path('platform/audit/',          platform.platform_audit,     name='platform_audit'),
+
+    # ── School admins: branding and plan ──
+    path('settings/school/',         school_views.school_settings, name='school_settings'),
 
     # ── 2-step sign-in ──
     path('security/2fa/setup/',        sign_in.two_factor_setup,        name='two_factor_setup'),

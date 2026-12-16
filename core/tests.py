@@ -13,8 +13,9 @@ from django.utils import timezone
 from .models import (
     User, Teacher, Student, Parent, Accountant, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeeStructure, FeePayment, AcademicSession, SchoolSettings, IdentityVerification, AuditLog,
-    Announcement, Assignment, Submission, Message,
+    Announcement, Assignment, Submission, Message, School, Plan,
 )
+from .tenancy import reset_scope, set_scope, use_school, unscoped
 from .identity import DojahProvider, names_match, run_check
 
 PW = 'pass12345word'
@@ -37,6 +38,11 @@ def verified(user, n=1):
 class SchoolTestCase(TestCase):
     """One admin, teacher, accountant, student, parent, class and subject."""
     def setUp(self):
+        # Everything in these tests belongs to one school, opened on its own address.
+        self.school = School.objects.create(name='Test School', slug='testschool',
+                                            plan=Plan.objects.get(code='premium'), status='active')
+        self.addCleanup(reset_scope, set_scope(self.school))
+        self.client.defaults['HTTP_HOST'] = 'testschool.localhost'
         self.admin = User.objects.create_superuser('admin', 'a@a.com', PW, first_name='Esi', last_name='Agyeman')
         tu = User.objects.create_user('teach', password=PW, role='teacher', first_name='Kofi', last_name='Mensah')
         self.teacher = Teacher.objects.create(user=tu, employee_id='T1')
@@ -183,10 +189,17 @@ class SignInTests(SchoolTestCase):
         r = self.client.get('/teacher-dashboard/')
         self.assertRedirects(r, reverse('two_factor_setup'), fetch_redirect_response=False)
 
-    def test_django_admin_uses_app_sign_in(self):
-        r = self.client.get('/admin/login/')
+    def test_django_admin_is_only_for_the_platform_owner(self):
+        # Not on a school's address at all
+        self.assertEqual(self.client.get('/admin/login/').status_code, 404)
+        # On the main address it uses the app's own sign-in (2-step sign-in and lockout apply)
+        r = self.client.get('/admin/login/', HTTP_HOST='localhost')
         self.assertEqual(r.status_code, 302)
-        self.assertTrue(r['Location'].startswith('/?next=/admin/'))
+        self.assertTrue(r['Location'].startswith('/platform/sign-in/?next=/admin/'))
+        # A school admin can't use it, even signed in on the main address
+        self.login('admin')
+        r = self.client.get('/admin/', HTTP_HOST='localhost')
+        self.assertNotEqual(r.status_code, 200)
 
     def test_next_is_followed_only_for_local_urls(self):
         r = self.client.post('/?next=/profile/', {'username': 'stud', 'password': PW, 'next': '/profile/'})
@@ -626,3 +639,263 @@ class FeeTests(SchoolTestCase):
 
 def tearDownModule():
     shutil.rmtree(TMP_MEDIA, ignore_errors=True)
+
+
+# ══════════════════════════════════════════════════════════
+#   MANY SCHOOLS ON ONE PLATFORM
+# ══════════════════════════════════════════════════════════
+@override_settings(DEBUG=True, IDV_PROVIDER='test', PRIVATE_MEDIA_ROOT=TMP_MEDIA, MEDIA_ROOT=TMP_MEDIA,
+                   PLATFORM_REQUIRE_2FA=False)
+class SchoolIsolationTests(SchoolTestCase):
+    """A second school with the same usernames must never see or touch the first."""
+    def setUp(self):
+        super().setUp()
+        self.school_b = School.objects.create(name='Other School', slug='otherschool',
+                                              plan=Plan.objects.get(code='premium'), status='active')
+        with use_school(self.school_b):
+            self.admin_b = User.objects.create_superuser('admin', 'b@b.com', 'other-pass-123', first_name='Kojo')
+            sb = User.objects.create_user('stud', password=PW, role='student', first_name='Bea', last_name='Other')
+            self.student_b = Student.objects.create(user=sb, admission_number='A001')   # same number is fine
+            self.klass_b = Class.objects.create(name='B-Class', grade_level=1)
+
+    def test_same_username_in_two_schools(self):
+        with unscoped():
+            self.assertEqual(User.objects.filter(username='admin').count(), 2)
+
+    def test_queries_only_see_the_current_school(self):
+        self.assertEqual(Student.objects.count(), 2)
+        self.assertFalse(Class.objects.filter(name='B-Class').exists())
+        with use_school(self.school_b):
+            self.assertEqual(list(Student.objects.values_list('user__first_name', flat=True)), ['Bea'])
+
+    def test_bulk_create_and_update_stay_in_school(self):
+        with use_school(self.school_b):
+            Subject.objects.bulk_create([Subject(name='Art', code='ART', class_name=self.klass_b)])
+        with unscoped():
+            self.assertEqual(Subject.objects.get(code='ART').school, self.school_b)
+        self.assertEqual(Student.objects.update(guardian_name='x'), 2)
+        self.student_b.refresh_from_db()
+        self.assertNotEqual(self.student_b.guardian_name, 'x')
+
+    def test_password_from_another_school_does_not_work(self):
+        r = self.client.post('/', {'username': 'admin', 'password': 'other-pass-123'})
+        self.assertNotIn('_auth_user_id', self.client.session)
+        r = self.client.post('/', {'username': 'admin', 'password': 'other-pass-123'}, HTTP_HOST='otherschool.localhost')
+        self.assertEqual(self.client.session['_auth_user_id'], str(self.admin_b.pk))
+
+    def test_session_from_one_school_is_useless_on_another(self):
+        self.login('admin')
+        r = self.client.get('/admin-dashboard/', HTTP_HOST='otherschool.localhost')
+        self.assertEqual(r.status_code, 302)    # sent to sign in: that user doesn't exist there
+
+    def test_other_schools_records_are_404(self):
+        self.login('admin')
+        self.assertEqual(self.client.get(f'/manage/students/{self.student_b.pk}/edit/').status_code, 404)
+        self.assertEqual(self.client.get(f'/classes/{self.klass_b.pk}/register/').status_code, 404)
+        r = self.client.get(reverse('record_list', args=['students']))
+        self.assertNotContains(r, 'Bea')
+
+    def test_unknown_school_address(self):
+        r = self.client.get('/', HTTP_HOST='nosuchschool.localhost')
+        self.assertEqual(r.status_code, 404)
+        self.assertContains(r, "couldn't find that school", status_code=404)
+
+    def test_platform_pages_are_not_on_school_addresses(self):
+        for path in ('/signup/', '/platform/', '/find-school/'):
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+
+    def test_school_pages_are_not_on_the_main_address(self):
+        self.assertEqual(self.client.get('/admin-dashboard/', HTTP_HOST='localhost').status_code, 404)
+
+    def test_uploads_are_kept_per_school(self):
+        from .models import profile_pic_path
+        self.assertTrue(profile_pic_path(self.admin_b, 'a.png').startswith(f'schools/{self.school_b.pk}/'))
+
+
+@override_settings(DEBUG=True, PLATFORM_REQUIRE_2FA=False)
+class SignupTests(TestCase):
+    def setUp(self):
+        self.client.defaults['HTTP_HOST'] = 'localhost'
+
+    def go(self, slug='accrahills', pupils=320):
+        self.client.post('/signup/', {'name': 'Accra Hills Academy', 'slug': slug, 'region': 'Greater Accra',
+                                      'levels': ['primary', 'jhs'], 'expected_pupils': pupils})
+        return self.client.get('/signup/step/2/')
+
+    def test_landing_page_on_main_address(self):
+        r = self.client.get('/')
+        self.assertContains(r, 'Start your free trial')
+        self.assertContains(r, 'Standard')
+
+    def test_full_sign_up_creates_a_working_school(self):
+        r = self.go()
+        self.assertEqual(r.context['suggested'].code, 'standard')     # 320 pupils fits Standard
+        standard = Plan.objects.get(code='standard')
+        self.client.post('/signup/step/2/', {'plan': standard.pk, 'billing_cycle': 'term'})
+        r = self.client.post('/signup/step/3/', {
+            'first_name': 'Esi', 'last_name': 'Agyeman', 'email': 'esi@accrahills.edu.gh', 'username': 'esi',
+            'password1': 'Kente-Loom-2026', 'password2': 'Kente-Loom-2026', 'agree': 'on'})
+        self.assertRedirects(r, '/signup/done/')
+        school = School.objects.get(slug='accrahills')
+        self.assertEqual((school.status, school.plan, school.trial_days_left), ('trial', standard, 30))
+        with use_school(school):
+            admin = User.objects.get(username='esi')
+            self.assertEqual(admin.role, 'admin')
+            self.assertEqual(SchoolSettings.load().school_name, 'Accra Hills Academy')
+            self.assertTrue(AcademicSession.objects.filter(is_current=True).exists())
+        # ...and the new admin can sign in on the school's own address
+        r = self.client.post('/', {'username': 'esi', 'password': 'Kente-Loom-2026'}, HTTP_HOST='accrahills.localhost')
+        self.assertEqual(r.status_code, 302)
+        self.assertIn('_auth_user_id', self.client.session)
+
+    def test_address_rules(self):
+        School.objects.create(name='Taken', slug='taken', plan=Plan.objects.first())
+        for slug, ok in (('taken', False), ('admin', False), ('Bad Name', False), ('-x-', False), ('good-one', True)):
+            r = self.client.get('/signup/check-address/', {'slug': slug})
+            self.assertEqual(r.json()['ok'], ok, slug)
+        r = self.client.post('/signup/', {'name': 'X', 'slug': 'taken', 'region': 'Volta',
+                                          'levels': ['kg'], 'expected_pupils': 10})
+        self.assertContains(r, 'already uses that address')
+
+    def test_steps_cannot_be_skipped(self):
+        self.assertRedirects(self.client.get('/signup/step/3/'), '/signup/')
+
+    def test_find_school(self):
+        School.objects.create(name='Kumasi Ridge School', slug='kumasiridge', plan=Plan.objects.first())
+        r = self.client.get('/find-school/', {'q': 'Kumasi Ridge School'})
+        self.assertEqual(r['Location'], 'http://kumasiridge.localhost/')
+
+
+@override_settings(DEBUG=True, PLATFORM_REQUIRE_2FA=False)
+class PlatformConsoleTests(TestCase):
+    def setUp(self):
+        self.client.defaults['HTTP_HOST'] = 'localhost'
+        self.owner = User.objects.create_superuser('owner', 'o@o.com', PW)
+        self.basic = Plan.objects.get(code='basic')
+        self.school = School.objects.create(name='Kumasi Ridge', slug='kumasiridge', plan=self.basic,
+                                            status='trial', trial_ends=timezone.localdate() + datetime.timedelta(days=2))
+        with use_school(self.school):
+            self.school_admin = User.objects.create_superuser('owner', 'k@k.com', PW)   # same name, other person
+
+    def test_superuser_without_school_is_platform_owner(self):
+        self.assertEqual(self.owner.role, 'platform')
+        self.assertEqual(self.school_admin.role, 'admin')
+
+    def test_owner_signs_in_on_main_address_only(self):
+        r = self.client.post('/platform/sign-in/', {'username': 'owner', 'password': PW})
+        self.assertRedirects(r, '/platform/', fetch_redirect_response=False)
+        self.assertEqual(self.client.session['_auth_user_id'], str(self.owner.pk))
+
+    def test_console_lists_schools_and_flags_ending_trials(self):
+        self.client.force_login(self.owner)
+        r = self.client.get('/platform/')
+        self.assertContains(r, 'Kumasi Ridge')
+        self.assertContains(r, 'Trial ends in 2 days')
+
+    def test_console_actions_are_logged(self):
+        self.client.force_login(self.owner)
+        self.client.post(f'/platform/schools/{self.school.pk}/', {'action': 'suspend'})
+        self.school.refresh_from_db()
+        self.assertEqual(self.school.status, 'suspended')
+        self.assertTrue(AuditLog.objects.filter(action='Suspended school', school__isnull=True).exists())
+        self.client.post(f'/platform/schools/{self.school.pk}/', {'action': 'extend'})
+        self.school.refresh_from_db()
+        self.assertEqual(self.school.status, 'trial')
+
+    def test_owner_edits_plan(self):
+        self.client.force_login(self.owner)
+        r = self.client.post(f'/platform/plans/{self.basic.pk}/', {
+            'name': 'Basic', 'code': 'basic', 'price_term': '500', 'price_year': '1300', 'max_pupils': '200',
+            'features': ['sis', 'fees'], 'sort_order': 1, 'is_public': 'on'})
+        self.assertRedirects(r, '/platform/plans/')
+        self.basic.refresh_from_db()
+        self.assertEqual(self.basic.max_pupils, 200)
+
+    def test_school_users_cannot_open_the_console(self):
+        self.assertRedirects(self.client.get('/platform/'), '/platform/sign-in/?next=/platform/',
+                             fetch_redirect_response=False)
+        self.client.post('/', {'username': 'owner', 'password': PW}, HTTP_HOST='kumasiridge.localhost')
+        self.assertEqual(self.client.session['_auth_user_id'], str(self.school_admin.pk))
+        self.assertEqual(self.client.get('/platform/', HTTP_HOST='kumasiridge.localhost').status_code, 404)
+
+    def test_platform_owner_needs_2fa_by_default(self):
+        with self.settings(PLATFORM_REQUIRE_2FA=True):
+            from .security import two_factor_required
+            self.assertTrue(two_factor_required(self.owner))
+
+
+@override_settings(DEBUG=True, IDV_PROVIDER='test', PRIVATE_MEDIA_ROOT=TMP_MEDIA, MEDIA_ROOT=TMP_MEDIA)
+class SubscriptionTests(SchoolTestCase):
+    def test_suspended_school_cannot_sign_in(self):
+        self.school.status = 'suspended'
+        self.school.save()
+        r = self.client.get('/')
+        self.assertContains(r, 'is paused', status_code=403)
+
+    def test_unpaid_trial_is_read_only_then_suspended(self):
+        today = timezone.localdate()
+        self.school.status, self.school.trial_ends = 'trial', today - datetime.timedelta(days=2)
+        self.school.save()
+        self.assertEqual(self.school.effective_status, 'read_only')
+        self.login('admin')
+        r = self.client.get('/admin-dashboard/')
+        self.assertContains(r, 'read-only')
+        r = self.client.post(reverse('record_create', args=['classes']), {'name': 'New', 'grade_level': 1})
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(Class.objects.filter(name='New').exists())
+        self.school.trial_ends = today - datetime.timedelta(days=30)
+        self.school.save()
+        self.assertEqual(self.school.effective_status, 'suspended')
+
+    def test_trial_ending_banner_for_admins(self):
+        self.school.status, self.school.trial_ends = 'trial', timezone.localdate() + datetime.timedelta(days=3)
+        self.school.save()
+        self.login('admin')
+        self.assertContains(self.client.get('/admin-dashboard/'), 'Your free trial ends in 3 days')
+
+    def test_basic_plan_has_no_homework_or_report_cards(self):
+        self.school.plan = Plan.objects.get(code='basic')
+        self.school.save()
+        self.login('teach')
+        self.assertEqual(self.client.get('/assignments/').status_code, 403)
+        self.assertNotContains(self.client.get('/teacher-dashboard/'), 'href="/assignments/"')
+        self.client.logout()
+        self.login('stud')
+        self.assertEqual(self.client.get('/report-card/').status_code, 403)
+
+    def test_pupil_limit(self):
+        plan = Plan.objects.get(code='basic')
+        plan.max_pupils = 2
+        plan.save()
+        self.school.plan = plan
+        self.school.save()
+        self.login('admin')
+        r = self.client.post(reverse('record_create', args=['students']), {
+            'first_name': 'Third', 'last_name': 'Pupil', 'username': 'third', 'password': PW,
+            'admission_number': 'A003'})
+        self.assertFalse(User.objects.filter(username='third').exists())
+        self.assertContains(r, '2 pupils')
+
+    def test_admin_brands_the_school(self):
+        self.login('admin')
+        r = self.client.post('/settings/school/', {'action': 'branding', 'name': 'Test School Renamed',
+                                                    'brand_color': '#0F5132', 'school_motto': 'Knowledge is light'})
+        self.assertEqual(r.status_code, 302)
+        self.school.refresh_from_db()
+        self.assertEqual(self.school.brand_color, '#0F5132')
+        self.assertEqual(SchoolSettings.load().school_name, 'Test School Renamed')
+        r = self.client.get('/admin-dashboard/')
+        self.assertContains(r, '--ink: #0F5132')
+
+    def test_admin_switches_plan_during_trial(self):
+        self.school.status = 'trial'
+        self.school.save()
+        self.login('admin')
+        basic = Plan.objects.get(code='basic')
+        self.client.post('/settings/school/', {'action': 'change_plan', 'plan': basic.pk})
+        self.school.refresh_from_db()
+        self.assertEqual(self.school.plan, basic)
+
+    def test_only_admins_see_school_settings(self):
+        self.login('teach')
+        self.assertEqual(self.client.get('/settings/school/').status_code, 403)

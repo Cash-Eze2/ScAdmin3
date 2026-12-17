@@ -186,6 +186,11 @@ class ProfileForm(StyledFormMixin, forms.ModelForm):
 # ══════════════════════════════════════════════════════════
 #   SECURITY & IDENTITY
 # ══════════════════════════════════════════════════════════
+
+    def clean_profile_pic(self):
+        return check_upload(self.cleaned_data.get('profile_pic'), max_mb=5, extensions=('jpg', 'jpeg', 'png', 'webp'))
+
+
 class SchoolSettingsForm(StyledFormMixin, forms.ModelForm):
     class Meta:
         model  = SchoolSettings
@@ -271,6 +276,23 @@ class AnnouncementForm(StyledFormMixin, forms.ModelForm):
         self._style()
 
 
+# ── Upload checks ────────────────────────────────────────
+UPLOAD_EXTENSIONS = ('pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'txt', 'jpg', 'jpeg', 'png')
+UPLOAD_MAX_MB = 10
+
+
+def check_upload(f, max_mb=UPLOAD_MAX_MB, extensions=UPLOAD_EXTENSIONS):
+    """Only common school file types, and not too big."""
+    if not f or not hasattr(f, 'size'):
+        return f
+    ext = f.name.rsplit('.', 1)[-1].lower() if '.' in f.name else ''
+    if ext not in extensions:
+        raise forms.ValidationError(f"That file type isn't allowed. Use one of: {', '.join(extensions)}.")
+    if f.size > max_mb * 1024 * 1024:
+        raise forms.ValidationError(f'Files can be up to {max_mb} MB.')
+    return f
+
+
 class AssignmentForm(StyledFormMixin, forms.ModelForm):
     class Meta:
         model  = Assignment
@@ -283,6 +305,9 @@ class AssignmentForm(StyledFormMixin, forms.ModelForm):
         if subjects is not None:
             self.fields['subject'].queryset = subjects
         self._style()
+
+    def clean_attachment(self):
+        return check_upload(self.cleaned_data.get('attachment'))
 
     def clean_due_date(self):
         due = self.cleaned_data['due_date']
@@ -301,6 +326,9 @@ class SubmissionForm(StyledFormMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._style()
+
+    def clean_file(self):
+        return check_upload(self.cleaned_data.get('file'))
 
     def clean(self):
         data = super().clean()

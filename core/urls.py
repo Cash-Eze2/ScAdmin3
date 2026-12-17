@@ -104,6 +104,10 @@ urlpatterns = [
     path('identity/<int:pk>/',                       views.identity_review, name='identity_review'),
     path('identity/file/<int:pk>/<slug:which>/',     views.identity_image,  name='identity_image'),
 
+    # ── Protected files (checked against the school and the person asking) ──
+    path('files/assignment/<int:pk>/',  views.assignment_file, name='assignment_file'),
+    path('files/submission/<int:pk>/',  views.submission_file, name='submission_file'),
+
     # ── Security & account ──
     path('security/',                       views.security_settings, name='security_settings'),
     path('security/unlock/<int:pk>/',       views.unlock_user,       name='unlock_user'),

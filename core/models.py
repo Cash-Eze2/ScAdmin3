@@ -223,20 +223,27 @@ def _school_folder(instance):
     return f"schools/{instance.school_id or 'platform'}"
 
 
+def _safe_name(filename):
+    # A random prefix so file addresses can't be guessed and uploads never overwrite each other.
+    import os, secrets
+    from django.utils.text import get_valid_filename
+    return f'{secrets.token_hex(8)}-{get_valid_filename(os.path.basename(filename))[-80:]}'
+
+
 def profile_pic_path(instance, filename):
-    return f'{_school_folder(instance)}/profile_pics/{filename}'
+    return f'{_school_folder(instance)}/profile_pics/{_safe_name(filename)}'
 
 
 def identity_path(instance, filename):
-    return f'{_school_folder(instance)}/identity/{filename}'
+    return f'{_school_folder(instance)}/identity/{_safe_name(filename)}'
 
 
 def assignment_path(instance, filename):
-    return f'{_school_folder(instance)}/assignments/{filename}'
+    return f'{_school_folder(instance)}/assignments/{_safe_name(filename)}'
 
 
 def submission_path(instance, filename):
-    return f'{_school_folder(instance)}/submissions/{filename}'
+    return f'{_school_folder(instance)}/submissions/{_safe_name(filename)}'
 
 
 # ── Custom User ──────────────────────────────────────────

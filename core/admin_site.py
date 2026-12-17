@@ -36,5 +36,12 @@ class PlatformAdminSite(admin.AdminSite):
                 response = inner(request, *args, **kwargs)
                 if hasattr(response, 'render') and not response.is_rendered:
                     response.render()
-                return response
+            # Every look at, or change to, a school's raw data is written to the platform audit log.
+            path = request.path
+            if request.method == 'POST' or '/change/' in path or path.rstrip('/').count('/') >= 3:
+                from .security import audit
+                with unscoped():
+                    audit(request, 'Django admin ' + ('change' if request.method == 'POST' else 'view'),
+                          path[:200], 'warning' if request.method == 'POST' else 'info')
+            return response
         return wrapper

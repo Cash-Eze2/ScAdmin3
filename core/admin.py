@@ -23,6 +23,10 @@ class SchoolAdmin(admin.ModelAdmin):
     list_filter = ('status', 'plan')
     search_fields = ('name', 'slug')
 
+    # Deleting a school would wipe every record it has. Suspend it from the console instead.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 
 # ── User ──────────────────────────────────────────────────
 @admin.register(User)

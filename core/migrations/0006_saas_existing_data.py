@@ -63,6 +63,10 @@ def forwards(apps, schema_editor):
 
 
 def backwards(apps, schema_editor):
+    if apps.get_model('core', 'School').objects.count() > 1:
+        raise RuntimeError(
+            'More than one school exists, so undoing multi-school support would mix their records '
+            'together. Restore the database backup you took before upgrading instead.')
     for model_name in TENANT_MODELS:
         apps.get_model('core', model_name).objects.update(school=None)
     apps.get_model('core', 'School').objects.all().delete()

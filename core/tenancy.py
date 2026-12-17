@@ -24,8 +24,11 @@ from contextlib import contextmanager
 from functools import wraps
 
 from django.contrib.auth.models import UserManager
+from django.core.exceptions import PermissionDenied
 from django.db import models
 from django.db.models import Q
+from django.db.models.signals import m2m_changed
+from django.dispatch import receiver
 
 UNSET = object()
 PLATFORM = object()
@@ -82,6 +85,51 @@ def run_unscoped(view):
                 response.render()
             return response
     return wrapper
+
+
+class CrossSchoolAccess(PermissionDenied):
+    """Raised when code tries to save, delete or link a record that belongs to another school.
+    Django turns it into a 403 page, so a bug can never quietly write across schools."""
+
+
+def _check_write(obj):
+    """A record may only be written by the school it belongs to."""
+    value = _scope.get()
+    if value is UNSET:
+        return                       # management commands, migrations, platform-owner pages
+    if value is PLATFORM:
+        if obj.school_id is not None:
+            raise CrossSchoolAccess(f'{type(obj).__name__} belongs to a school; it cannot be changed '
+                                    'from the main address.')
+        return
+    if obj.school_id != value.pk:
+        raise CrossSchoolAccess(f'{type(obj).__name__} #{obj.pk} belongs to another school.')
+
+
+def _school_of(model, pk):
+    return model._base_manager.filter(pk=pk).values_list('school_id', flat=True).first()
+
+
+def _check_links(obj):
+    """Every school-owned record this one points to must be in the same school.
+    (A record pointing to a platform owner, who has no school, is allowed.)"""
+    if obj.school_id is None:
+        return
+    for field in obj._meta.concrete_fields:
+        if not field.is_relation or not field.many_to_one and not field.one_to_one:
+            continue
+        target = field.related_model
+        if target is None or not issubclass(target, TenantModel) or field.name == 'school':
+            continue
+        value = getattr(obj, field.attname)
+        if value is None:
+            continue
+        if field.is_cached(obj):
+            school_id = getattr(field.get_cached_value(obj), 'school_id', None)
+        else:
+            school_id = _school_of(target, value)
+        if school_id is not None and school_id != obj.school_id:
+            raise CrossSchoolAccess(f'{type(obj).__name__}.{field.name} points to a record in another school.')
 
 
 class TenantQuerySet(models.QuerySet):
@@ -160,8 +208,15 @@ class TenantQuerySet(models.QuerySet):
         for obj in objs:
             if hasattr(obj, '_fill_school'):
                 obj._fill_school()
+                _check_write(obj)
+                _check_links(obj)
         return super().bulk_create(objs, *args, **kwargs)
     bulk_create.alters_data = True
+
+    def _combinator_query(self, combinator, *other_qs, all=False):
+        # union() / intersection() / difference(): filter each part before combining them.
+        parts = [q._scoped() if isinstance(q, TenantQuerySet) else q for q in other_qs]
+        return super(TenantQuerySet, self._scoped())._combinator_query(combinator, *parts, all=all)
 
     def resolve_expression(self, *args, **kwargs):
         # Used as a subquery, e.g. filter(pk__in=Student.objects.values('pk'))
@@ -194,7 +249,15 @@ class TenantModel(models.Model):
 
     def save(self, *args, **kwargs):
         self._fill_school()
+        _check_write(self)
+        _check_links(self)
         super().save(*args, **kwargs)
+    save.alters_data = True
+
+    def delete(self, *args, **kwargs):
+        _check_write(self)
+        return super().delete(*args, **kwargs)
+    delete.alters_data = True
 
     def validate_constraints(self, exclude=None):
         # Forms never show the school field, but per-school rules such as
@@ -203,3 +266,14 @@ class TenantModel(models.Model):
         if exclude:
             exclude = set(exclude) - {'school'}
         super().validate_constraints(exclude=exclude)
+
+
+@receiver(m2m_changed)
+def _same_school_links(sender, instance, action, reverse, model, pk_set, **kwargs):
+    """e.g. parent.children.add(student) only with students of the parent's own school."""
+    if action != 'pre_add' or not pk_set or not isinstance(instance, TenantModel) \
+            or not issubclass(model, TenantModel) or instance.school_id is None:
+        return
+    others = model._base_manager.filter(pk__in=pk_set).exclude(school_id=instance.school_id)
+    if others.exclude(school_id__isnull=True).exists():
+        raise CrossSchoolAccess('Cannot link records from another school.')

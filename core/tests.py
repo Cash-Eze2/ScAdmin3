@@ -309,6 +309,8 @@ class IdentityTests(SchoolTestCase):
 @override_settings(DOJAH_APP_ID='app', DOJAH_SECRET_KEY='sk', DOJAH_BASE_URL='https://api.dojah.io')
 class DojahTests(TestCase):
     def setUp(self):
+        school = School.objects.create(name='Dojah School', slug='dojah', plan=Plan.objects.get(code='premium'))
+        self.addCleanup(reset_scope, set_scope(school))
         self.user = User.objects.create_user('k', password=PW, role='teacher', first_name='Kofi', last_name='Mensah')
         self.v = IdentityVerification(user=self.user, card_number='GHA-123456789-0', consent_at=timezone.now())
 

@@ -11,6 +11,10 @@ from io import StringIO
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
+<<<<<<< ours
+=======
+from django.db.models import QuerySet
+>>>>>>> theirs
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -367,7 +371,12 @@ class TenancyCheckCommandTests(TwoSchoolsBase):
 
     def test_cross_school_link_is_reported(self):
         with unscoped():
+<<<<<<< ours
             FeePayment.objects.filter(pk=self.b_pay.pk).update(fee_structure=self.fee)   # bypasses save()
+=======
+            # Plain QuerySet: skips every ScAdmin guard, like a bad raw SQL fix would
+            QuerySet(FeePayment).filter(pk=self.b_pay.pk).update(fee_structure=self.fee)
+>>>>>>> theirs
         with self.assertRaises(CommandError):
             call_command('check_tenancy', stdout=StringIO())
 
@@ -378,3 +387,279 @@ class TenancyCheckCommandTests(TwoSchoolsBase):
         with self.assertRaises(CommandError):
             call_command('check_tenancy', stdout=out)
         self.assertIn('User: 1 record(s) with no school', out.getvalue())
+<<<<<<< ours
+=======
+
+
+# ═══════════ Outside requests, bulk changes and uploaded files ═══════════
+from contextlib import contextmanager                      # noqa: E402
+from django.db import transaction                           # noqa: E402
+from .tenancy import NOT_SET, reset_scope, set_scope     # noqa: E402
+
+
+class RefusedMixin:
+    @contextmanager
+    def refused(self, msg=None):
+        # A savepoint, as a real request would roll back, so the test can keep using the database
+        with self.assertRaises(CrossSchoolAccess, msg=msg):
+            with transaction.atomic():
+                yield
+
+
+class OutsideRequestTests(RefusedMixin, TwoSchoolsBase):
+    """Management commands, the shell and new threads, where nobody has picked a school."""
+    def no_school(self):
+        token = set_scope(NOT_SET)
+        self.addCleanup(reset_scope, token)
+
+    def test_update_or_delete_across_schools_is_refused(self):
+        Grade.objects.create(student=self.student, subject=self.subject, term='term1', score=50)
+        self.no_school()
+        with self.refused():
+            Student.objects.update(guardian_name='everyone')
+        with self.refused():
+            Grade.objects.all().delete()
+        with unscoped():
+            self.assertFalse(Student.objects.filter(guardian_name='everyone').exists())
+            self.assertTrue(Grade.objects.filter(pk=self.b_grade.pk).exists())
+
+    def test_one_school_at_a_time_works(self):
+        self.no_school()
+        with use_school(self.b):
+            self.assertEqual(Student.objects.update(guardian_name='Bravo only'), 1)
+        Student.objects.filter(school=self.school).update(guardian_name='A only')   # names one school
+        with unscoped():
+            self.assertEqual(set(Student.objects.values_list('guardian_name', flat=True)), {'Bravo only', 'A only'})
+
+    def test_records_must_name_their_school(self):
+        self.no_school()
+        with self.refused():
+            User.objects.create_user('ghost', password=PW, role='teacher')
+        with self.refused():
+            Class.objects.create(name='Nowhere', grade_level=1)
+        User.objects.create_superuser('owner2', 'o@o.com', PW)      # the platform owner needs no school
+        self.assertEqual(User.objects.get(username='owner2').role, 'platform')
+
+    def test_new_threads_dont_inherit_a_school(self):
+        # A new thread starts with an empty context, like contextvars.Context()
+        import contextvars
+        Attendance.objects.create(student=self.student, subject=self.subject, date=timezone.localdate())
+        errors = []
+
+        def work():
+            try:
+                with transaction.atomic():
+                    Attendance.objects.update(status='absent')
+            except CrossSchoolAccess as e:
+                errors.append(e)
+        contextvars.Context().run(work)
+        self.assertEqual(len(errors), 1)
+
+    def test_cross_school_link_refused_even_when_unscoped(self):
+        with unscoped():
+            with self.refused():
+                FeePayment.objects.filter(pk=self.b_pay.pk).update(student=self.student)
+            self.assertEqual(FeePayment.objects.filter(student=self.student).count(), 0)
+
+
+class BulkChangeTests(RefusedMixin, TwoSchoolsBase):
+    """Inside school A (the test's scope)."""
+    def b_copy(self, model, pk):
+        with unscoped():
+            return model.objects.get(pk=pk)
+
+    def test_update_cannot_move_records_to_another_school(self):
+        for qs, kwargs in ((Student.objects.all(), {'school': self.b}),
+                           (Grade.objects.all(), {'school_id': self.b.pk}),
+                           (FeePayment.objects.all(), {'school': self.b})):
+            Grade.objects.create(student=self.student, subject=self.subject, term='term1', score=50) \
+                if not Grade.objects.exists() else None
+            FeePayment.objects.create(student=self.student, fee_structure=self.fee, amount_paid=10) \
+                if not FeePayment.objects.exists() else None
+            with self.refused():
+                qs.update(**kwargs)
+        with use_school(self.b):
+            self.assertEqual(Student.objects.count(), 1)
+
+    def test_update_cannot_point_at_another_schools_records(self):
+        Grade.objects.create(student=self.student, subject=self.subject, term='term1', score=50)
+        FeePayment.objects.create(student=self.student, fee_structure=self.fee, amount_paid=10)
+        Attendance.objects.create(student=self.student, subject=self.subject, date=timezone.localdate())
+        DailyAttendance.objects.create(student=self.student, class_name=self.klass, date=timezone.localdate())
+        cases = ((Grade.objects.all(), {'subject': self.b_copy(Subject, self.b_subject.pk)}),
+                 (Grade.objects.all(), {'student_id': self.b_student.pk}),
+                 (FeePayment.objects.all(), {'fee_structure_id': self.b_fee.pk}),
+                 (FeePayment.objects.all(), {'student': self.b_copy(Student, self.b_student.pk)}),
+                 (Attendance.objects.all(), {'subject_id': self.b_subject.pk}),
+                 (DailyAttendance.objects.all(), {'class_name_id': self.b_class.pk}),
+                 (Enrollment.objects.all(), {'class_name_id': self.b_class.pk}))
+        for qs, kwargs in cases:
+            with self.refused(msg=str(kwargs)):
+                qs.update(**kwargs)
+        self.assertEqual(Grade.objects.get().subject, self.subject)
+        self.assertEqual(Grade.objects.update(score=60), 1)          # ordinary updates still work
+
+    def test_bulk_update_is_checked(self):
+        b_grade = self.b_copy(Grade, self.b_grade.pk)
+        b_grade.score = 0
+        with self.refused():
+            Grade.objects.bulk_update([b_grade], ['score'])
+        g = Grade.objects.create(student=self.student, subject=self.subject, term='term1', score=50)
+        g.subject_id = self.b_subject.pk
+        with self.refused():
+            Grade.objects.bulk_update([g], ['subject'])
+        g.subject_id, g.school_id = self.subject.pk, self.b.pk
+        with self.refused():
+            Grade.objects.bulk_update([g], ['school'])
+        g.school_id, g.score = self.school.pk, 70
+        Grade.objects.bulk_update([g], ['score'])
+        self.assertEqual(Grade.objects.get(pk=g.pk).score, 70)
+        with use_school(self.b):
+            self.assertEqual(Grade.objects.get().score, 77)
+
+    def test_bulk_create_is_checked(self):
+        with self.refused():
+            Attendance.objects.bulk_create([Attendance(student=self.student, subject=self.subject,
+                                                       date=timezone.localdate(), school=self.b)])
+        with self.refused():
+            Grade.objects.bulk_create([Grade(student=self.student, subject_id=self.b_subject.pk, term='t', score=1)])
+        Grade.objects.bulk_create([Grade(student=self.student, subject=self.subject, term='term1', score=1)])
+        self.assertEqual(Grade.objects.count(), 1)
+
+    def test_records_built_with_another_schools_id_cant_overwrite_or_delete_it(self):
+        fake = Student(pk=self.b_student.pk, user=self.student.user, admission_number='HIJACK')
+        with self.refused():
+            fake.save()
+        with self.refused():
+            FeePayment(pk=self.b_pay.pk).delete()
+        with self.refused():
+            Grade(pk=self.b_grade.pk, student=self.student, subject=self.subject, term='term1', score=1).save()
+        with use_school(self.b):
+            self.assertEqual(Student.objects.get().admission_number, 'A001')
+            self.assertTrue(FeePayment.objects.exists())
+            self.assertEqual(Grade.objects.get().score, 77)
+
+    def test_record_cannot_be_moved_by_changing_its_school(self):
+        s = self.b_copy(Student, self.b_student.pk)
+        s.school = self.school                     # "it's ours now"
+        with self.refused():
+            s.save()
+        with self.refused():
+            s.delete()
+        with unscoped():
+            self.assertEqual(Student.objects.get(pk=s.pk).school, self.b)
+            s.school = self.school
+            with self.refused():
+                s.save()                           # not even the platform owner moves records
+
+    def test_django_related_helpers_are_checked(self):
+        b_subject = self.b_copy(Subject, self.b_subject.pk)
+        with self.refused():
+            self.klass.subjects.add(b_subject)     # Django runs a bulk update behind this
+        b_student = self.b_copy(Student, self.b_student.pk)
+        with self.refused():
+            self.parent.children.set([self.student, b_student])
+        with self.refused():
+            self.student.parents.add(self.b_copy(Parent, self.b_parent.pk))   # from the other side
+        with use_school(self.b):
+            self.assertEqual(Subject.objects.get().class_name, self.b_class)
+
+    def test_register_and_grades_ignore_pupils_outside_the_class(self):
+        with use_school(self.school):
+            other = Class.objects.create(name='JHS2A', grade_level=2)
+            ou = User.objects.create_user('outsider', password=PW, role='student')
+            outsider = Student.objects.create(user=ou, admission_number='A009')
+            Enrollment.objects.create(student=outsider, class_name=other, session='2025/2026')
+        self.login('teach')
+        self.client.post(reverse('class_register', args=[self.klass.pk]),
+                         {f'status_{outsider.pk}': 'absent', f'status_{self.b_student.pk}': 'absent'})
+        self.client.post(reverse('enter_grades', args=[self.subject.pk]),
+                         {'term': 'term1', f'score_{outsider.pk}': '1', f'score_{self.b_student.pk}': '1'})
+        self.assertFalse(DailyAttendance.objects.filter(student=outsider).exists())
+        self.assertFalse(Grade.objects.filter(student=outsider).exists())
+        with use_school(self.b):
+            self.assertEqual(DailyAttendance.objects.get().status, 'present')
+
+
+class FileAccessTests(RefusedMixin, TwoSchoolsBase):
+    def setUp(self):
+        super().setUp()
+        self.student.user.profile_pic = SimpleUploadedFile('ama.png', PNG)
+        self.student.user.save()
+        self.pic = '/media/' + self.student.user.profile_pic.name
+
+    def as_(self, username):
+        self.client.logout()
+        self.login(username)
+        return self.client.get(self.pic).status_code
+
+    def test_pupil_photos(self):
+        self.assertEqual(self.client.get(self.pic).status_code, 404)        # signed out
+        self.assertEqual(self.as_('stud'), 200)                             # the pupil
+        self.assertEqual(self.as_('parent'), 200)                           # their parent
+        self.assertEqual(self.as_('teach'), 200)                            # staff
+        self.assertEqual(self.as_('admin'), 200)
+        self.assertEqual(self.as_('bursar'), 200)
+        self.assertEqual(self.as_('stud2'), 404)                            # another pupil
+        with use_school(self.school):
+            pu = User.objects.create_user('otherparent', password=PW, role='parent')
+            Parent.objects.create(user=pu)
+        self.assertEqual(self.as_('otherparent'), 404)                      # someone else's parent
+        self.client.logout()
+        self.client.post('/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
+        self.assertEqual(self.client.get(self.pic, HTTP_HOST='bravo.localhost').status_code, 404)  # other school
+
+    def test_photos_from_before_multi_school_still_show(self):
+        from django.core.files.storage import default_storage
+        name = default_storage.save('profile_pics/old.png', io.BytesIO(PNG))
+        User.objects.filter(pk=self.teacher.user_id).update(profile_pic=name)
+        self.login('teach')
+        self.assertEqual(self.client.get('/media/' + name).status_code, 200)
+        self.client.logout()
+        self.login('stud')
+        self.assertEqual(self.client.get('/media/' + name).status_code, 404)
+
+    def test_logos_public_but_only_real_ones(self):
+        self.b.logo = SimpleUploadedFile('crest.png', PNG)
+        self.b.save()
+        self.assertEqual(self.client.get('/media/' + self.b.logo.name, HTTP_HOST='bravo.localhost').status_code, 200)
+        self.assertEqual(self.client.get('/media/schools/bravo/logo/other.png', HTTP_HOST='bravo.localhost').status_code, 404)
+
+    def test_identity_photos_stay_private(self):
+        url = reverse('identity_image', args=[self.b_idv.pk, 'card_front'])
+        self.client.post('/', {'username': 'teach', 'password': PW}, HTTP_HOST='bravo.localhost')
+        self.assertEqual(self.client.get(url, HTTP_HOST='bravo.localhost').status_code, 200)   # their own card
+        self.client.logout()
+        self.client.post('/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
+        self.assertEqual(self.client.get(url, HTTP_HOST='bravo.localhost').status_code, 403)   # not theirs
+        self.assertEqual(self.client.get('/media/' + self.b_idv.card_front.name,
+                                         HTTP_HOST='bravo.localhost').status_code, 404)        # never via /media/
+        self.client.logout()
+        self.client.post('/', {'username': 'admin', 'password': 'bravo-pass-1'}, HTTP_HOST='bravo.localhost')
+        self.assertEqual(self.client.get(url, HTTP_HOST='bravo.localhost').status_code, 200)   # Bravo's admin
+        self.client.logout()
+        self.login('admin')
+        self.assertEqual(self.client.get(url).status_code, 404)                                # school A's admin
+
+    def test_files_are_removed_with_their_record(self):
+        with use_school(self.b):
+            idv = IdentityVerification.objects.get(pk=self.b_idv.pk)
+            storage, card = idv.card_front.storage, idv.card_front.name
+            sub_storage, sub = self.b_sub.file.storage, self.b_sub.file.name
+            self.assertTrue(storage.exists(card))
+            with self.captureOnCommitCallbacks(execute=True):
+                User.objects.get(pk=self.b_teacher.user_id).delete()      # their Ghana Card goes too
+            self.assertFalse(storage.exists(card))
+            with self.captureOnCommitCallbacks(execute=True):
+                Submission.objects.get(pk=self.b_sub.pk).delete()
+            self.assertFalse(sub_storage.exists(sub))
+
+    def test_replaced_photo_is_removed(self):
+        user = self.student.user
+        old = user.profile_pic.name
+        user.profile_pic = SimpleUploadedFile('new.png', PNG)
+        with self.captureOnCommitCallbacks(execute=True):
+            user.save()
+        self.assertFalse(user.profile_pic.storage.exists(old))
+        self.assertTrue(user.profile_pic.storage.exists(user.profile_pic.name))
+>>>>>>> theirs

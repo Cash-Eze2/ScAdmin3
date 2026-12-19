@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from .models import (
     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeePayment, FeeStructure, Timetable, AcademicSession, SchoolSettings, AuditLog,
-    IdentityVerification, Announcement, Assignment, Submission, Message,
+    IdentityVerification, Announcement, Assignment, Submission, Message, School,
 )
 from .forms import (
     StudentForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
@@ -1397,6 +1397,7 @@ def submission_file(request, pk):
     return _send_file(s.file)
 
 
+<<<<<<< ours
 def media_file(request, path):
     """Everything under /media/. School logos are public (the sign-in page shows them);
     profile photos only to signed-in people of the same school. Homework files go through
@@ -1411,6 +1412,40 @@ def media_file(request, path):
         pass
     elif kind == 'profile_pics':
         if not request.user.is_authenticated or school is None or folder != str(school.pk):
+=======
+def _can_see_photo(user, owner):
+    """Profile photos (including pupils' photos): the person themselves, school staff, and a
+    pupil's own parents. Other pupils and parents can't open them."""
+    if owner == user:
+        return True
+    if user.role in ('admin', 'teacher', 'accountant'):
+        return True
+    if user.role == 'parent' and owner.role == 'student':
+        return children_of(user).filter(user=owner).exists()
+    return False
+
+
+def media_file(request, path):
+    """Everything under /media/. School logos are public (the sign-in page shows them).
+    Profile photos are looked up by their owner in the current school, then checked with
+    _can_see_photo. Homework files go through assignment_file / submission_file instead,
+    and Ghana Card photos are never in /media/."""
+    from django.core.files.storage import default_storage
+    parts = path.split('/')
+    if '..' in parts or '' in parts or '\\' in path:
+        raise Http404
+    is_logo = len(parts) == 4 and parts[0] == 'schools' and parts[2] == 'logo'
+    is_photo = (len(parts) == 4 and parts[0] == 'schools' and parts[2] == 'profile_pics') or \
+               (len(parts) == 2 and parts[0] == 'profile_pics')          # photos uploaded before multi-school
+    if is_logo:
+        if not School.objects.filter(slug=parts[1], logo=path).exists():
+            raise Http404
+    elif is_photo:
+        if not request.user.is_authenticated:
+            raise Http404
+        owner = User.objects.filter(profile_pic=path).first()           # only this school's users
+        if owner is None or not _can_see_photo(request.user, owner):
+>>>>>>> theirs
             raise Http404
     else:
         raise Http404

@@ -81,7 +81,8 @@ class RoleTests(SchoolTestCase):
                  'parent': '/parent-dashboard/', 'stud': '/student-dashboard/'}
         for username, home in homes.items():
             self.client.logout()
-            r = self.client.post('/', {'username': username, 'password': PW})
+            role = {'teach': 'teacher', 'bursar': 'accountant', 'stud': 'student'}.get(username, username)
+            r = self.client.post(f'/sign-in/{role}/', {'username': username, 'password': PW})
             self.assertRedirects(r, home, fetch_redirect_response=False)
             self.assertEqual(self.client.get(home).status_code, 200, username)
 
@@ -124,15 +125,15 @@ class RoleTests(SchoolTestCase):
 # ── Sign-in security ──────────────────────────────────────
 class SignInTests(SchoolTestCase):
     def test_sign_in_with_admission_number(self):
-        r = self.client.post('/', {'username': 'A001', 'password': PW})
+        r = self.client.post('/sign-in/student/', {'username': 'A001', 'password': PW})
         self.assertRedirects(r, '/student-dashboard/', fetch_redirect_response=False)
 
     def test_account_locks_after_repeated_failures(self):
         for _ in range(5):
-            self.client.post('/', {'username': 'stud', 'password': 'wrong'})
+            self.client.post('/sign-in/student/', {'username': 'stud', 'password': 'wrong'})
         self.student.user.refresh_from_db()
         self.assertTrue(self.student.user.is_locked)
-        r = self.client.post('/', {'username': 'stud', 'password': PW})
+        r = self.client.post('/sign-in/student/', {'username': 'stud', 'password': PW})
         self.assertEqual(r.status_code, 200)       # still on the sign-in page
         self.assertContains(r, 'locked')
         self.assertTrue(AuditLog.objects.filter(action__icontains='lock').exists())
@@ -151,7 +152,7 @@ class SignInTests(SchoolTestCase):
         secret = pyotp.random_base32()
         u.totp_secret, u.two_factor_enabled = secret, True
         u.save()
-        r = self.client.post('/', {'username': 'teach', 'password': PW})
+        r = self.client.post('/sign-in/teacher/', {'username': 'teach', 'password': PW})
         self.assertRedirects(r, reverse('two_factor_verify'), fetch_redirect_response=False)
         self.assertNotIn('_auth_user_id', self.client.session)   # not signed in yet
         r = self.client.post(reverse('two_factor_verify'), {'code': '000000'})
@@ -177,7 +178,7 @@ class SignInTests(SchoolTestCase):
         code = make_backup_codes(u)[0]
         for expected in (True, False):
             self.client.logout()
-            self.client.post('/', {'username': 'teach', 'password': PW})
+            self.client.post('/sign-in/teacher/', {'username': 'teach', 'password': PW})
             self.client.post(reverse('two_factor_verify'), {'code': code, 'mode': 'backup'})
             self.assertEqual('_auth_user_id' in self.client.session, expected)
 
@@ -202,10 +203,10 @@ class SignInTests(SchoolTestCase):
         self.assertNotEqual(r.status_code, 200)
 
     def test_next_is_followed_only_for_local_urls(self):
-        r = self.client.post('/?next=/profile/', {'username': 'stud', 'password': PW, 'next': '/profile/'})
+        r = self.client.post('/sign-in/student/?next=/profile/', {'username': 'stud', 'password': PW, 'next': '/profile/'})
         self.assertRedirects(r, '/profile/', fetch_redirect_response=False)
         self.client.logout()
-        r = self.client.post('/', {'username': 'stud', 'password': PW, 'next': 'https://evil.example/'})
+        r = self.client.post('/sign-in/student/', {'username': 'stud', 'password': PW, 'next': 'https://evil.example/'})
         self.assertRedirects(r, '/student-dashboard/', fetch_redirect_response=False)
 
     def test_password_reset_email(self):
@@ -680,9 +681,9 @@ class SchoolIsolationTests(SchoolTestCase):
         self.assertNotEqual(self.student_b.guardian_name, 'x')
 
     def test_password_from_another_school_does_not_work(self):
-        r = self.client.post('/', {'username': 'admin', 'password': 'other-pass-123'})
+        r = self.client.post('/sign-in/admin/', {'username': 'admin', 'password': 'other-pass-123'})
         self.assertNotIn('_auth_user_id', self.client.session)
-        r = self.client.post('/', {'username': 'admin', 'password': 'other-pass-123'}, HTTP_HOST='otherschool.localhost')
+        r = self.client.post('/sign-in/admin/', {'username': 'admin', 'password': 'other-pass-123'}, HTTP_HOST='otherschool.localhost')
         self.assertEqual(self.client.session['_auth_user_id'], str(self.admin_b.pk))
 
     def test_session_from_one_school_is_useless_on_another(self):
@@ -746,7 +747,7 @@ class SignupTests(TestCase):
             self.assertEqual(SchoolSettings.load().school_name, 'Accra Hills Academy')
             self.assertTrue(AcademicSession.objects.filter(is_current=True).exists())
         # ...and the new admin can sign in on the school's own address
-        r = self.client.post('/', {'username': 'esi', 'password': 'Kente-Loom-2026'}, HTTP_HOST='accrahills.localhost')
+        r = self.client.post('/sign-in/admin/', {'username': 'esi', 'password': 'Kente-Loom-2026'}, HTTP_HOST='accrahills.localhost')
         self.assertEqual(r.status_code, 302)
         self.assertIn('_auth_user_id', self.client.session)
 
@@ -816,7 +817,7 @@ class PlatformConsoleTests(TestCase):
     def test_school_users_cannot_open_the_console(self):
         self.assertRedirects(self.client.get('/platform/'), '/platform/sign-in/?next=/platform/',
                              fetch_redirect_response=False)
-        self.client.post('/', {'username': 'owner', 'password': PW}, HTTP_HOST='kumasiridge.localhost')
+        self.client.post('/sign-in/admin/', {'username': 'owner', 'password': PW}, HTTP_HOST='kumasiridge.localhost')
         self.assertEqual(self.client.session['_auth_user_id'], str(self.school_admin.pk))
         self.assertEqual(self.client.get('/platform/', HTTP_HOST='kumasiridge.localhost').status_code, 404)
 

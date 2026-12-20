@@ -696,3 +696,33 @@ label.plan-card { cursor: pointer; }
   .pub-hero h1 { font-size: 32px; }
   .pub-narrow { padding: 22px; margin-top: 16px; }
 }
+
+/* ── Sign-in: choose your account type ─────────────────── */
+.role-list { display: grid; gap: 10px; }
+.role-card {
+  display: flex; align-items: center; gap: 14px; padding: 14px 16px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); color: var(--text); text-decoration: none;
+  transition: border-color .15s, box-shadow .15s, transform .15s;
+}
+.role-card:hover, .role-card:focus-visible { border-color: var(--ink); box-shadow: var(--shadow-lg); transform: translateY(-1px); outline: none; }
+.role-card:focus-visible { box-shadow: 0 0 0 3px var(--ink-soft), var(--shadow-lg); }
+.role-icon {
+  flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center;
+  background: var(--ink-soft); color: var(--ink);
+}
+.role-icon.sm { width: 26px; height: 26px; border-radius: 8px; }
+.role-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.role-text strong { font-weight: 600; font-size: 15px; }
+.role-text small { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.role-go { color: var(--faint); flex: none; }
+.role-card:hover .role-go { color: var(--ink); }
+.role-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+.role-chip {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; white-space: nowrap;
+  background: var(--ink-soft); color: var(--ink); border-radius: 999px; font-size: 13px; font-weight: 600;
+}
+@media (max-width: 720px) {
+  .role-card { padding: 12px 14px; }
+  .role-icon { width: 40px; height: 40px; }
+}

@@ -1,0 +1,20 @@
+{% extends "auth_base.html" %}
+{% load scadmin %}
+{% block title %}Sign in{% endblock %}
+{% block card %}
+<h1>Who's signing in?</h1>
+<p class="lead">Choose your account type at {{ tenant.name }}.</p>
+<nav class="role-list" aria-label="Account type">
+  {% for r in roles %}
+  <a class="role-card" href="{% url 'role_login' r.code %}{% if next %}?next={{ next|urlencode }}{% endif %}">
+    <span class="role-icon">{% icon r.icon %}</span>
+    <span class="role-text">
+      <strong>{{ r.label }}</strong>
+      <small>{{ r.blurb }}</small>
+    </span>
+    <span class="role-go">{% icon 'arrow' 'i-sm' %}</span>
+  </a>
+  {% endfor %}
+</nav>
+<p class="auth-foot">{% icon 'lock' 'i-sm' %} Your account type is checked when you sign in. Choosing a different one doesn't change what you can see.</p>
+{% endblock %}

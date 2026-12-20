@@ -33,11 +33,7 @@ from django.contrib.auth.models import UserManager
 from django.core.exceptions import PermissionDenied
 from django.db import models
 from django.db.models import Q
-<<<<<<< ours
-from django.db.models.signals import m2m_changed
-=======
 from django.db.models.signals import class_prepared, m2m_changed
->>>>>>> theirs
 from django.dispatch import receiver
 
 UNSET = object()
@@ -110,17 +106,12 @@ class CrossSchoolAccess(PermissionDenied):
 def _check_write(obj):
     """A record may only be written by the school it belongs to."""
     value = _scope.get()
-<<<<<<< ours
-    if value is UNSET:
-        return                       # management commands, migrations, platform-owner pages
-=======
     if value is UNSET or value is NOT_SET:
         # Commands, migrations, platform-owner pages: the record must still name its school.
         if obj.school_id is None and not obj._may_have_no_school():
             raise CrossSchoolAccess(f'{type(obj).__name__} has no school. Outside a web request, run '
                                     'school work inside use_school(school).')
         return
->>>>>>> theirs
     if value is PLATFORM:
         if obj.school_id is not None:
             raise CrossSchoolAccess(f'{type(obj).__name__} belongs to a school; it cannot be changed '
@@ -134,8 +125,6 @@ def _school_of(model, pk):
     return model._base_manager.filter(pk=pk).values_list('school_id', flat=True).first()
 
 
-<<<<<<< ours
-=======
 _MISSING = object()
 
 
@@ -176,7 +165,6 @@ def _check_stored(obj, fresh=False):
     _check_school_change(old, obj.school_id, type(obj).__name__)
 
 
->>>>>>> theirs
 def _check_links(obj):
     """Every school-owned record this one points to must be in the same school.
     (A record pointing to a platform owner, who has no school, is allowed.)"""
@@ -199,9 +187,6 @@ def _check_links(obj):
             raise CrossSchoolAccess(f'{type(obj).__name__}.{field.name} points to a record in another school.')
 
 
-<<<<<<< ours
-class TenantQuerySet(models.QuerySet):
-=======
 def _tenant_fk(model, name):
     """The foreign key to a school-owned model behind an update() keyword, or None."""
     try:
@@ -268,7 +253,6 @@ class GuardedQuerySet(models.QuerySet):
 
 
 class TenantQuerySet(GuardedQuerySet):
->>>>>>> theirs
     """A queryset that only ever sees the current school's rows."""
 
     def _tenant_q(self):
@@ -353,10 +337,7 @@ class TenantQuerySet(GuardedQuerySet):
             if hasattr(obj, '_fill_school'):
                 obj._fill_school()
                 _check_write(obj)
-<<<<<<< ours
-=======
                 _check_stored(obj)
->>>>>>> theirs
                 _check_links(obj)
         return super().bulk_create(objs, *args, **kwargs)
     bulk_create.alters_data = True
@@ -408,23 +389,15 @@ class TenantModel(models.Model):
     def save(self, *args, **kwargs):
         self._fill_school()
         _check_write(self)
-<<<<<<< ours
-        _check_links(self)
-        super().save(*args, **kwargs)
-=======
         _check_stored(self)
         _check_links(self)
         super().save(*args, **kwargs)
         self._loaded_school_id = self.school_id
->>>>>>> theirs
     save.alters_data = True
 
     def delete(self, *args, **kwargs):
         _check_write(self)
-<<<<<<< ours
-=======
         _check_stored(self, fresh=True)              # check the row actually in the database
->>>>>>> theirs
         return super().delete(*args, **kwargs)
     delete.alters_data = True
 
@@ -437,8 +410,6 @@ class TenantModel(models.Model):
         super().validate_constraints(exclude=exclude)
 
 
-<<<<<<< ours
-=======
 @receiver(class_prepared)
 def _guard_base_manager(sender, **kwargs):
     """Django changes related rows through each model's base manager (for example
@@ -453,7 +424,6 @@ def _guard_base_manager(sender, **kwargs):
         sender._meta.__dict__['base_manager'] = manager
 
 
->>>>>>> theirs
 @receiver(m2m_changed)
 def _same_school_links(sender, instance, action, reverse, model, pk_set, **kwargs):
     """e.g. parent.children.add(student) only with students of the parent's own school."""

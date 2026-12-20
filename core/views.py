@@ -1397,22 +1397,6 @@ def submission_file(request, pk):
     return _send_file(s.file)
 
 
-<<<<<<< ours
-def media_file(request, path):
-    """Everything under /media/. School logos are public (the sign-in page shows them);
-    profile photos only to signed-in people of the same school. Homework files go through
-    assignment_file / submission_file instead, and Ghana Card photos are never in /media/."""
-    from django.core.files.storage import default_storage
-    parts = path.split('/')
-    if '..' in parts or len(parts) < 4 or parts[0] != 'schools':
-        raise Http404
-    folder, kind = parts[1], parts[2]
-    school = getattr(request, 'school', None)
-    if kind == 'logo':
-        pass
-    elif kind == 'profile_pics':
-        if not request.user.is_authenticated or school is None or folder != str(school.pk):
-=======
 def _can_see_photo(user, owner):
     """Profile photos (including pupils' photos): the person themselves, school staff, and a
     pupil's own parents. Other pupils and parents can't open them."""
@@ -1445,7 +1429,6 @@ def media_file(request, path):
             raise Http404
         owner = User.objects.filter(profile_pic=path).first()           # only this school's users
         if owner is None or not _can_see_photo(request.user, owner):
->>>>>>> theirs
             raise Http404
     else:
         raise Http404

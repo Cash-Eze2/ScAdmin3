@@ -11,10 +11,7 @@ from io import StringIO
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-<<<<<<< ours
-=======
 from django.db.models import QuerySet
->>>>>>> theirs
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -371,12 +368,8 @@ class TenancyCheckCommandTests(TwoSchoolsBase):
 
     def test_cross_school_link_is_reported(self):
         with unscoped():
-<<<<<<< ours
-            FeePayment.objects.filter(pk=self.b_pay.pk).update(fee_structure=self.fee)   # bypasses save()
-=======
             # Plain QuerySet: skips every ScAdmin guard, like a bad raw SQL fix would
             QuerySet(FeePayment).filter(pk=self.b_pay.pk).update(fee_structure=self.fee)
->>>>>>> theirs
         with self.assertRaises(CommandError):
             call_command('check_tenancy', stdout=StringIO())
 
@@ -387,8 +380,6 @@ class TenancyCheckCommandTests(TwoSchoolsBase):
         with self.assertRaises(CommandError):
             call_command('check_tenancy', stdout=out)
         self.assertIn('User: 1 record(s) with no school', out.getvalue())
-<<<<<<< ours
-=======
 
 
 # ═══════════ Outside requests, bulk changes and uploaded files ═══════════
@@ -662,4 +653,3 @@ class FileAccessTests(RefusedMixin, TwoSchoolsBase):
             user.save()
         self.assertFalse(user.profile_pic.storage.exists(old))
         self.assertTrue(user.profile_pic.storage.exists(user.profile_pic.name))
->>>>>>> theirs

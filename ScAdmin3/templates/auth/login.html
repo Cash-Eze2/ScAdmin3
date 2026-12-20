@@ -2,16 +2,25 @@
 {% load scadmin %}
 {% block title %}Sign in{% endblock %}
 {% block card %}
+{% if role_info %}
+<div class="role-head">
+  <a href="{% url 'login' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="link small">{% icon 'back' 'i-sm' %} All account types</a>
+  <span class="role-chip"><span class="role-icon sm">{% icon role_info.icon 'i-sm' %}</span>{{ role_info.label }}</span>
+</div>
+<h1>Welcome back</h1>
+<p class="lead">Sign in to {{ tenant.name|default:school.school_name }} as a {{ role_info.label|lower }}.</p>
+{% else %}
 <h1>Welcome back</h1>
 {% if platform_login %}<p class="lead">Sign in to the ScAdmin platform console.</p>
 {% else %}<p class="lead">Sign in to {{ tenant.name|default:school.school_name }}.</p>{% endif %}
+{% endif %}
 <form method="post" novalidate>
   {% csrf_token %}
   {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
   <div class="form-field">
-    <label for="username">Username, email or ID</label>
+    <label for="username">{% if role_info %}{{ role_info.field }}{% else %}Username, email or ID{% endif %}</label>
     <input class="form-control" id="username" name="username" value="{{ identifier }}" autocomplete="username"
-           placeholder="e.g. kofi.mensah or SCA-0142" required autofocus>
+           placeholder="{% if role_info %}{{ role_info.example }}{% else %}e.g. kofi.mensah or SCA-0142{% endif %}" required autofocus>
   </div>
   <div class="form-field">
     <label for="password">Password</label>

@@ -103,7 +103,7 @@ class SchoolStatusMiddleware:
             if status == 'suspended':
                 return render(request, 'tenant/suspended.html', {'tenant': school}, status=403)
             if status == 'read_only' and request.method == 'POST' and request.path not in READ_ONLY_ALLOWED \
-                    and not request.path.startswith(('/reset/', '/password-reset/')):
+                    and not request.path.startswith(('/reset/', '/password-reset/', '/sign-in/')):
                 messages.error(request, f"{school.name} is read-only until the subscription is paid, "
                                         "so changes can't be saved right now.")
                 back = request.META.get('HTTP_REFERER', '')

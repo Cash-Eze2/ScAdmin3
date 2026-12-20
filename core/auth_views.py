@@ -3,6 +3,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -34,16 +35,44 @@ def home(request):
     return redirect_by_role(request.user)
 
 
-def find_user(identifier):
-    """People can sign in with their username, email, admission number or staff ID."""
+# The account types people pick from on a school's sign-in page. Picking one only changes
+# the sign-in page they see: Django still checks the password, and the role saved on the
+# account (User.role) is what decides what they can open.
+SIGN_IN_ROLES = {
+    'student':    {'label': 'Student', 'icon': 'book',
+                   'blurb': 'See your timetable, homework, results and fees.',
+                   'field': 'Admission number or username', 'example': 'e.g. SCA-0142'},
+    'teacher':    {'label': 'Teacher', 'icon': 'teacher',
+                   'blurb': 'Take registers, enter grades and set homework.',
+                   'field': 'Staff ID, username or email', 'example': 'e.g. kofi.mensah'},
+    'admin':      {'label': 'School Administrator', 'icon': 'shield',
+                   'blurb': 'Run the school: people, classes, fees and settings.',
+                   'field': 'Username or email', 'example': 'e.g. headteacher'},
+    'accountant': {'label': 'Accountant', 'icon': 'wallet',
+                   'blurb': 'Record fee payments, print receipts and track balances.',
+                   'field': 'Staff ID, username or email', 'example': 'e.g. bursar'},
+    'parent':     {'label': 'Parent', 'icon': 'family',
+                   'blurb': "Follow your child's attendance, results and fees.",
+                   'field': 'Username or email', 'example': 'e.g. adjoa.owusu'},
+}
+
+
+def find_user(identifier, role=None):
+    """People can sign in with their username, email, admission number or staff ID.
+    Only this school's accounts can be found (User.objects is limited to the school the
+    address belongs to). When the same email is on two accounts, e.g. a teacher who is
+    also a parent, the one matching the account type they picked is used."""
     identifier = (identifier or '').strip()
     if not identifier:
         return None
-    return User.objects.filter(
+    matches = User.objects.filter(
         Q(username__iexact=identifier) | Q(email__iexact=identifier) |
         Q(student__admission_number__iexact=identifier) | Q(teacher__employee_id__iexact=identifier) |
         Q(accountant__employee_id__iexact=identifier)
-    ).first()
+    ).order_by('pk')
+    if role:
+        return matches.filter(role=role).first() or matches.first()
+    return matches.first()
 
 
 def finish_login(request, user, remember=False):
@@ -62,13 +91,38 @@ def finish_login(request, user, remember=False):
 
 
 def user_login(request):
-    # The main address's home page is the ScAdmin landing page, not a sign-in form.
-    if getattr(request, 'school', None) is None and request.path == '/':
+    """The main address: the ScAdmin landing page at /, the platform owner's sign-in at
+    /platform/sign-in/. A school's address: the "Who's signing in?" page at /."""
+    school = getattr(request, 'school', None)
+    if school is None and request.path == '/':
         from .platform_views import landing
         return landing(request)
     if request.user.is_authenticated:
         return redirect_by_role(request.user)
+    if school is None:
+        return _sign_in(request, role=None)
+    nxt = request.GET.get('next') or ''
+    return render(request, 'auth/role_select.html', {
+        'roles': [dict(info, code=code) for code, info in SIGN_IN_ROLES.items()],
+        'next': nxt if _safe_next(request, nxt) else '',
+    })
 
+
+def role_login(request, role):
+    """A school's sign-in form for one account type: /sign-in/teacher/ and so on."""
+    if getattr(request, 'school', None) is None or role not in SIGN_IN_ROLES:
+        raise Http404
+    if request.user.is_authenticated:
+        return redirect_by_role(request.user)
+    return _sign_in(request, role)
+
+
+def _safe_next(request, nxt):
+    return bool(nxt) and url_has_allowed_host_and_scheme(
+        nxt, allowed_hosts={request.get_host()}, require_https=request.is_secure())
+
+
+def _sign_in(request, role):
     identifier = ''
     nxt = request.GET.get('next') or request.POST.get('next') or ''
     if nxt:
@@ -76,7 +130,7 @@ def user_login(request):
     if request.method == 'POST':
         identifier = request.POST.get('username', '')
         password = request.POST.get('password', '')
-        user = find_user(identifier)
+        user = find_user(identifier, role)
 
         if user and user.is_locked:
             minutes = max(1, int((user.locked_until - timezone.now()).total_seconds() // 60) + 1)
@@ -92,6 +146,13 @@ def user_login(request):
                         messages.error(request, 'That username or password is not right.')
                 else:
                     messages.error(request, 'That username or password is not right.')
+            elif role and authed.role != role:
+                # Right password, wrong account type. Nothing is signed in and the account type
+                # they picked is never given to them; they go back and pick their own.
+                sec.audit(request, 'Sign-in with the wrong account type',
+                          f'{authed.username} ({authed.role}) picked {role}', 'warning', actor=authed)
+                messages.error(request, f"This isn't a {SIGN_IN_ROLES[role]['label']} account. "
+                                        "Go back and choose the account type you use at this school.")
             elif authed.two_factor_enabled and not sec.is_trusted_device(request, authed):
                 request.session[sec.PENDING_KEY] = authed.pk
                 request.session['pre_2fa_remember'] = bool(request.POST.get('remember'))
@@ -99,8 +160,11 @@ def user_login(request):
             else:
                 return finish_login(request, authed)
 
-    return render(request, 'auth/login.html', {'identifier': identifier, 'next': nxt,
-                                               'platform_login': getattr(request, 'school', None) is None})
+    return render(request, 'auth/login.html', {
+        'identifier': identifier, 'next': nxt, 'role': role,
+        'role_info': SIGN_IN_ROLES.get(role) if role else None,
+        'platform_login': getattr(request, 'school', None) is None,
+    })
 
 
 def two_factor_verify(request):

@@ -198,7 +198,7 @@ class CrossSchoolAccessTests(TwoSchoolsBase):
         self.assertEqual(self.client.get(s_url).status_code, 404)
         self.client.logout()
         self.assertEqual(self.client.get(a_url, HTTP_HOST='bravo.localhost').status_code, 302)   # sign in first
-        self.client.post('/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
+        self.client.post('/sign-in/student/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
         r = self.client.get(a_url, HTTP_HOST='bravo.localhost')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(b''.join(r.streaming_content), b'%PDF bravo')
@@ -213,7 +213,8 @@ class CrossSchoolAccessTests(TwoSchoolsBase):
         for user, code in (('stud2', 403), ('parent', 200), ('teach', 200), ('admin', 200), ('bursar', 403)):
             self.client.logout()
             pw = 'bravo-pass-1' if user == 'admin' else PW
-            self.client.post('/', {'username': user, 'password': pw}, HTTP_HOST='bravo.localhost')
+            role = {'stud2': 'student', 'teach': 'teacher', 'bursar': 'accountant'}.get(user, user)
+            self.client.post(f'/sign-in/{role}/', {'username': user, 'password': pw}, HTTP_HOST='bravo.localhost')
             self.assertEqual(self.client.get(s_url, HTTP_HOST='bravo.localhost').status_code, code, user)
 
     def test_raw_media_addresses_are_not_served(self):
@@ -224,7 +225,7 @@ class CrossSchoolAccessTests(TwoSchoolsBase):
         self.assertEqual(self.client.get(pic, HTTP_HOST='bravo.localhost').status_code, 404)   # signed out
         self.login('admin')
         self.assertEqual(self.client.get(pic).status_code, 404)                                # other school
-        self.client.post('/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
+        self.client.post('/sign-in/student/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
         self.assertEqual(self.client.get(pic, HTTP_HOST='bravo.localhost').status_code, 200)
         self.assertEqual(self.client.get('/media/schools/../../etc/passwd', HTTP_HOST='bravo.localhost').status_code, 404)
 
@@ -343,7 +344,7 @@ class PlatformOwnerTests(TwoSchoolsBase):
         self.assertTrue(School.objects.filter(pk=self.b.pk).exists())
 
     def test_owner_cannot_use_school_addresses(self):
-        r = self.client.post('/', {'username': 'owner', 'password': PW})
+        r = self.client.post('/sign-in/admin/', {'username': 'owner', 'password': PW})
         self.assertNotIn('_auth_user_id', self.client.session)
 
     def test_platform_owner_needs_two_step_sign_in(self):
@@ -597,7 +598,7 @@ class FileAccessTests(RefusedMixin, TwoSchoolsBase):
             Parent.objects.create(user=pu)
         self.assertEqual(self.as_('otherparent'), 404)                      # someone else's parent
         self.client.logout()
-        self.client.post('/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
+        self.client.post('/sign-in/student/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
         self.assertEqual(self.client.get(self.pic, HTTP_HOST='bravo.localhost').status_code, 404)  # other school
 
     def test_photos_from_before_multi_school_still_show(self):
@@ -618,15 +619,15 @@ class FileAccessTests(RefusedMixin, TwoSchoolsBase):
 
     def test_identity_photos_stay_private(self):
         url = reverse('identity_image', args=[self.b_idv.pk, 'card_front'])
-        self.client.post('/', {'username': 'teach', 'password': PW}, HTTP_HOST='bravo.localhost')
+        self.client.post('/sign-in/teacher/', {'username': 'teach', 'password': PW}, HTTP_HOST='bravo.localhost')
         self.assertEqual(self.client.get(url, HTTP_HOST='bravo.localhost').status_code, 200)   # their own card
         self.client.logout()
-        self.client.post('/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
+        self.client.post('/sign-in/student/', {'username': 'stud', 'password': PW}, HTTP_HOST='bravo.localhost')
         self.assertEqual(self.client.get(url, HTTP_HOST='bravo.localhost').status_code, 403)   # not theirs
         self.assertEqual(self.client.get('/media/' + self.b_idv.card_front.name,
                                          HTTP_HOST='bravo.localhost').status_code, 404)        # never via /media/
         self.client.logout()
-        self.client.post('/', {'username': 'admin', 'password': 'bravo-pass-1'}, HTTP_HOST='bravo.localhost')
+        self.client.post('/sign-in/admin/', {'username': 'admin', 'password': 'bravo-pass-1'}, HTTP_HOST='bravo.localhost')
         self.assertEqual(self.client.get(url, HTTP_HOST='bravo.localhost').status_code, 200)   # Bravo's admin
         self.client.logout()
         self.login('admin')

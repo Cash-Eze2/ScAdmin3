@@ -6,6 +6,7 @@ urlpatterns = [
     # ── Sign in / out ──
     # On a school's address the root page is its sign-in; on the main address it's the landing page.
     path('',                 sign_in.user_login,        name='login'),
+    path('sign-in/<str:role>/', sign_in.role_login,    name='role_login'),
     path('login/verify/',    sign_in.two_factor_verify, name='two_factor_verify'),
     path('logout/',          sign_in.user_logout,       name='logout'),
 

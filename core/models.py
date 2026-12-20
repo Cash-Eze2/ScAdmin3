@@ -223,20 +223,27 @@ def _school_folder(instance):
     return f"schools/{instance.school_id or 'platform'}"
 
 
+def _safe_name(filename):
+    # A random prefix so file addresses can't be guessed and uploads never overwrite each other.
+    import os, secrets
+    from django.utils.text import get_valid_filename
+    return f'{secrets.token_hex(8)}-{get_valid_filename(os.path.basename(filename))[-80:]}'
+
+
 def profile_pic_path(instance, filename):
-    return f'{_school_folder(instance)}/profile_pics/{filename}'
+    return f'{_school_folder(instance)}/profile_pics/{_safe_name(filename)}'
 
 
 def identity_path(instance, filename):
-    return f'{_school_folder(instance)}/identity/{filename}'
+    return f'{_school_folder(instance)}/identity/{_safe_name(filename)}'
 
 
 def assignment_path(instance, filename):
-    return f'{_school_folder(instance)}/assignments/{filename}'
+    return f'{_school_folder(instance)}/assignments/{_safe_name(filename)}'
 
 
 def submission_path(instance, filename):
-    return f'{_school_folder(instance)}/submissions/{filename}'
+    return f'{_school_folder(instance)}/submissions/{_safe_name(filename)}'
 
 
 # ── Custom User ──────────────────────────────────────────
@@ -285,6 +292,9 @@ class User(AbstractUser, TenantModel):
         if self.is_superuser:
             self.role = 'admin' if self.school_id else 'platform'
         super().save(*args, **kwargs)
+
+    def _may_have_no_school(self):
+        return self.role == 'platform'
 
     @property
     def is_platform_owner(self):
@@ -732,9 +742,20 @@ class BackupCode(TenantModel):
     code_hash = models.CharField(max_length=128)
     used_at   = models.DateTimeField(blank=True, null=True)
 
+    def _fill_school(self):
+        if self.school_id is None and self.user_id:
+            self.school_id = self.user.school_id     # a code belongs to its user's school
+        super()._fill_school()
+
+    def _may_have_no_school(self):
+        return self.user_id is not None and self.user.school_id is None     # the platform owner's codes
+
 
 class AuditLog(TenantModel):
     # Empty school = something the platform owner did
+    def _may_have_no_school(self):
+        return True
+
     school     = models.ForeignKey('core.School', on_delete=models.CASCADE, related_name='+',
                                    null=True, blank=True, editable=False)
     LEVELS = (('info', 'Info'), ('warning', 'Warning'), ('danger', 'Danger'))
@@ -875,3 +896,49 @@ class Message(TenantModel):
 
     def __str__(self):
         return f"{self.sender} → {self.recipient}: {self.subject}"
+
+
+# ══════════════════════════════════════════════════════════
+#   UPLOADED FILES: remove them with their record
+# ══════════════════════════════════════════════════════════
+# Without this, Ghana Card photos, pupils' photos and homework stay on disk after the person
+# or record is deleted, or after a new photo replaces the old one.
+from django.db import transaction                                      # noqa: E402
+from django.db.models.signals import post_delete, pre_save            # noqa: E402
+from django.dispatch import receiver                                    # noqa: E402
+
+FILE_FIELDS = {
+    'User': ('profile_pic',),
+    'IdentityVerification': ('card_front', 'card_back', 'selfie'),
+    'Assignment': ('attachment',),
+    'Submission': ('file',),
+    'School': ('logo',),
+}
+
+
+def _remove_file_later(storage, name):
+    # Only once the database change is saved, so a failed save never loses a file.
+    if name:
+        transaction.on_commit(lambda: storage.exists(name) and storage.delete(name))
+
+
+@receiver(post_delete)
+def _delete_files_with_record(sender, instance, **kwargs):
+    for name in FILE_FIELDS.get(sender.__name__, ()):
+        f = getattr(instance, name, None)
+        if f:
+            _remove_file_later(f.storage, f.name)
+
+
+@receiver(pre_save)
+def _delete_replaced_files(sender, instance, **kwargs):
+    names = FILE_FIELDS.get(sender.__name__)
+    if not names or not instance.pk:
+        return
+    old = sender._base_manager.filter(pk=instance.pk).values(*names).first()
+    if not old:
+        return
+    for name in names:
+        new = getattr(instance, name)
+        if old[name] and old[name] != (new.name if new else ''):
+            _remove_file_later(getattr(instance, name).storage, old[name])

@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from .models import (
     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeePayment, FeeStructure, Timetable, AcademicSession, SchoolSettings, AuditLog,
-    IdentityVerification, Announcement, Assignment, Submission, Message,
+    IdentityVerification, Announcement, Assignment, Submission, Message, School,
 )
 from .forms import (
     StudentForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
@@ -1320,6 +1320,10 @@ def identity_review(request, pk):
     reject_form = RejectForm(request.POST or None)
     if request.method == 'POST':
         action = request.POST.get('action')
+        if action in ('approve', 'reject') and v.user_id == request.user.id:
+            audit(request, 'Blocked self-approval of Ghana Card', v.user.display_name, 'warning')
+            messages.error(request, "You can't approve or reject your own Ghana Card. Another admin must do it.")
+            return redirect('identity_review', pk=pk)
         if action == 'approve':
             v.status, v.reason = IdentityVerification.VERIFIED, ''
             v.reviewed_by, v.reviewed_at = request.user, timezone.now()
@@ -1339,6 +1343,101 @@ def identity_review(request, pk):
             audit(request, 'Re-ran Ghana Card check', f"{v.user.display_name} · {v.get_status_display()}")
             return redirect('identity_review', pk=pk)
     return render(request, 'identity/review.html', {'v': v, 'reject_form': reject_form})
+
+
+def _send_file(f, download=True):
+    if not f:
+        raise Http404
+    try:
+        handle = f.open('rb')
+    except (FileNotFoundError, OSError):
+        raise Http404
+    response = FileResponse(handle, as_attachment=download, filename=f.name.rsplit('/', 1)[-1].split('-', 1)[-1])
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+def _can_see_class_work(user, klass, subject):
+    """Admins, the subject's teacher, pupils in the class and their parents."""
+    if user.role == 'admin':
+        return True
+    if user.role == 'teacher':
+        return bool(subject.teacher and subject.teacher.user_id == user.id) or \
+            bool(klass and klass.class_teacher and klass.class_teacher.user_id == user.id)
+    in_class = class_students(klass) if klass else Student.objects.none()
+    if user.role == 'student':
+        return in_class.filter(user=user).exists()
+    if user.role == 'parent':
+        return in_class.filter(pk__in=children_of(user).values('pk')).exists()
+    return False
+
+
+@login_required
+def assignment_file(request, pk):
+    """Homework attachment: only people who can see that homework, in that school."""
+    a = get_object_or_404(Assignment.objects.select_related('subject__class_name', 'subject__teacher'), pk=pk)
+    if not _can_see_class_work(request.user, a.subject.class_name, a.subject):
+        raise PermissionDenied
+    return _send_file(a.attachment)
+
+
+@login_required
+def submission_file(request, pk):
+    """A pupil's handed-in work: the pupil, their parents, the subject teacher and admins."""
+    s = get_object_or_404(Submission.objects.select_related('assignment__subject__teacher', 'student'), pk=pk)
+    user = request.user
+    subject = s.assignment.subject
+    allowed = (user.role == 'admin'
+               or (user.role == 'teacher' and subject.teacher and subject.teacher.user_id == user.id)
+               or (user.role == 'student' and s.student.user_id == user.id)
+               or (user.role == 'parent' and children_of(user).filter(pk=s.student_id).exists()))
+    if not allowed:
+        raise PermissionDenied
+    return _send_file(s.file)
+
+
+def _can_see_photo(user, owner):
+    """Profile photos (including pupils' photos): the person themselves, school staff, and a
+    pupil's own parents. Other pupils and parents can't open them."""
+    if owner == user:
+        return True
+    if user.role in ('admin', 'teacher', 'accountant'):
+        return True
+    if user.role == 'parent' and owner.role == 'student':
+        return children_of(user).filter(user=owner).exists()
+    return False
+
+
+def media_file(request, path):
+    """Everything under /media/. School logos are public (the sign-in page shows them).
+    Profile photos are looked up by their owner in the current school, then checked with
+    _can_see_photo. Homework files go through assignment_file / submission_file instead,
+    and Ghana Card photos are never in /media/."""
+    from django.core.files.storage import default_storage
+    parts = path.split('/')
+    if '..' in parts or '' in parts or '\\' in path:
+        raise Http404
+    is_logo = len(parts) == 4 and parts[0] == 'schools' and parts[2] == 'logo'
+    is_photo = (len(parts) == 4 and parts[0] == 'schools' and parts[2] == 'profile_pics') or \
+               (len(parts) == 2 and parts[0] == 'profile_pics')          # photos uploaded before multi-school
+    if is_logo:
+        if not School.objects.filter(slug=parts[1], logo=path).exists():
+            raise Http404
+    elif is_photo:
+        if not request.user.is_authenticated:
+            raise Http404
+        owner = User.objects.filter(profile_pic=path).first()           # only this school's users
+        if owner is None or not _can_see_photo(request.user, owner):
+            raise Http404
+    else:
+        raise Http404
+    if not default_storage.exists(path):
+        raise Http404
+    response = FileResponse(default_storage.open(path, 'rb'))
+    response['Cache-Control'] = 'private, max-age=3600'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 @login_required

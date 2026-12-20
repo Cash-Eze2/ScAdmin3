@@ -18,17 +18,16 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 from django.views.generic import RedirectView
-from django.conf import settings
-from django.conf.urls.static import static
+from core.views import media_file
 
 urlpatterns = [
     # Django admin uses the app's own sign-in, so 2-step sign-in and lockout apply there too.
     path('admin/login/', RedirectView.as_view(url='/platform/sign-in/?next=/admin/', query_string=False)),
     path('admin/', admin.site.urls),
+    # Uploaded files always go through a permission check, never served straight from disk.
+    path('media/<path:path>', media_file, name='media_file'),
     path('', include('core.urls')),
 ]
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
 handler403 = 'core.views.permission_denied'
 handler404 = 'core.views.page_not_found'

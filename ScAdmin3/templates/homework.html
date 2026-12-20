@@ -22,7 +22,7 @@
           {% if sub.feedback %}<div class="small muted">“{{ sub.feedback }}”</div>{% endif %}
         </td>
         <td class="actions">
-          {% if a.attachment %}<a class="link small" href="{{ a.attachment.url }}">Attachment</a>{% endif %}
+          {% if a.attachment %}<a class="link small" href="{% url 'assignment_file' a.pk %}">Attachment</a>{% endif %}
           {% if request.user.role == 'student' and sub.score is None %}<a class="btn btn-sm {% if sub %}btn-light{% else %}btn-primary{% endif %}" href="{% url 'submit_assignment' a.pk %}">{% if sub %}Edit{% else %}Submit{% endif %}</a>{% endif %}
         </td>
       </tr>

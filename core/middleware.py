@@ -8,6 +8,9 @@ open at http://accrahills.localhost:8000).
 """
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth import logout
+from django.contrib.auth.signals import user_logged_in
+from django.dispatch import receiver
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -67,6 +70,15 @@ class TenantMiddleware:
             reset_scope(token)
 
 
+SESSION_SCHOOL_KEY = '_school_id'
+
+
+@receiver(user_logged_in)
+def _remember_school(sender, request, user, **kwargs):
+    if request is not None and hasattr(request, 'session'):
+        request.session[SESSION_SCHOOL_KEY] = user.school_id
+
+
 # While a school is read-only these still work, so people can sign in, look and sign out.
 READ_ONLY_ALLOWED = ('/', '/login/verify/', '/logout/', '/password-reset/', '/reset/', '/settings/school/')
 
@@ -78,6 +90,14 @@ class SchoolStatusMiddleware:
 
     def __call__(self, request):
         school = getattr(request, 'school', None)
+        user = getattr(request, 'user', None)
+        if user is not None and user.is_authenticated:
+            # A sign-in only counts on the address it was made on (defence in depth: the
+            # user lookup is already limited to this school).
+            here = school.pk if school else None
+            if user.school_id != here or request.session.get(SESSION_SCHOOL_KEY, here) != here:
+                logout(request)
+                return redirect(request.get_full_path())
         if school is not None and not request.path.startswith(('/static/', '/media/')):
             status = school.effective_status
             if status == 'suspended':

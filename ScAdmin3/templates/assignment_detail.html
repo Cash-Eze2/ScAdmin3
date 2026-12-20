@@ -9,7 +9,7 @@
 <div class="card mb">
   <div class="card-title">Instructions</div>
   <p style="white-space:pre-line">{{ assignment.instructions }}</p>
-  {% if assignment.attachment %}<a class="link" href="{{ assignment.attachment.url }}">{% icon 'download' 'i-sm' %} Attachment</a>{% endif %}
+  {% if assignment.attachment %}<a class="link" href="{% url 'assignment_file' assignment.pk %}">{% icon 'download' 'i-sm' %} Attachment</a>{% endif %}
 </div>
 {% endif %}
 <form method="post" class="card flush">
@@ -22,7 +22,7 @@
         <td><div class="person"><span class="avatar sm">{{ st.user.initials }}</span>{{ st.user.display_name }}</div></td>
         {% if sub %}
           <td data-label="Work"><div class="small" style="max-width:340px;white-space:pre-line">{{ sub.text|truncatechars:220 }}</div>
-            {% if sub.file %}<a class="link small" href="{{ sub.file.url }}">{% icon 'download' 'i-sm' %} File</a>{% endif %}
+            {% if sub.file %}<a class="link small" href="{% url 'submission_file' sub.pk %}">{% icon 'download' 'i-sm' %} File</a>{% endif %}
             <div class="faint small">{{ sub.submitted_at|date:"j M, H:i" }}</div></td>
           <td data-label="Score"><input type="number" step="0.5" min="0" max="{{ assignment.max_score }}" name="score_{{ sub.pk }}" value="{{ sub.score|default_if_none:'' }}" class="form-control" style="max-width:100px"></td>
           <td data-label="Feedback"><input type="text" name="feedback_{{ sub.pk }}" value="{{ sub.feedback }}" class="form-control" placeholder="Well done…"></td>

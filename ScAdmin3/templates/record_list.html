@@ -5,7 +5,12 @@
 {% block page_subtitle %}{{ page.paginator.count }} record{{ page.paginator.count|pluralize }}{% if q %} matching “{{ q }}”{% endif %}{% endblock %}
 {% block top_actions %}
   <a href="?q={{ q|urlencode }}&class={{ class_id }}&export=csv" class="btn btn-light">{% icon 'download' %} Export CSV</a>
+  {% if kind == 'enrollments' %}
+  <a href="{% url 'record_create' kind %}?mode=existing" class="btn btn-light">{% icon 'users' %} Enrol existing pupil</a>
+  <a href="{% url 'record_create' kind %}" class="btn btn-primary">{% icon 'plus' %} Admit new pupil</a>
+  {% else %}
   <a href="{% url 'record_create' kind %}" class="btn btn-primary">{% icon 'plus' %} Add {{ cfg.singular }}</a>
+  {% endif %}
 {% endblock %}
 {% block content %}
 <div class="card flush">

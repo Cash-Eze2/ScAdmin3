@@ -902,3 +902,117 @@ class SubscriptionTests(SchoolTestCase):
     def test_only_admins_see_school_settings(self):
         self.login('teach')
         self.assertEqual(self.client.get('/settings/school/').status_code, 403)
+
+
+# ── Admission, automatic IDs, classes and subjects ────────
+class AdmissionAndIdTests(SchoolTestCase):
+    def admit(self, **extra):
+        data = {'mode': 'new', 'first_name': 'Abena', 'last_name': 'Darko', 'other_names': 'Serwaa',
+                'gender': 'female', 'date_of_birth': '2014-05-01', 'class_name': self.klass.pk,
+                'session': '2025/2026', 'guardian_name': 'Kwesi Darko', 'guardian_phone': '0244000111',
+                'guardian_relationship': 'Father', 'blood_group': 'O+', 'allergies': 'Peanuts',
+                'password': PW}
+        data.update(extra)
+        return self.client.post(reverse('record_create', args=['enrollments']), data)
+
+    def test_add_enrollment_page_asks_for_a_new_pupils_name(self):
+        self.login('admin')
+        r = self.client.get(reverse('record_create', args=['enrollments']))
+        self.assertContains(r, 'Admit a new pupil')
+        self.assertContains(r, 'name="first_name"')
+        self.assertContains(r, 'name="guardian_relationship"')
+        self.assertContains(r, 'autocomplete="new-password"')
+        self.assertNotContains(r, 'value="Ama"')  # nothing prefilled from other records
+
+    def test_admitting_a_pupil_creates_student_enrollment_and_ids(self):
+        self.login('admin')
+        r = self.admit()
+        self.assertRedirects(r, '/manage/enrollments/', fetch_redirect_response=False)
+        st = Student.objects.get(user__first_name='Abena')
+        self.assertRegex(st.admission_number, r'^TS/\d{4}/0001$')
+        self.assertRegex(st.student_id, r'^STU-[A-Z2-9]{4}-[A-Z2-9]{4}$')
+        self.assertEqual(st.user.username, 'abena.darko')
+        self.assertEqual(st.user.role, 'student')
+        self.assertEqual((st.allergies, st.guardian_relationship), ('Peanuts', 'Father'))
+        self.assertTrue(Enrollment.objects.filter(student=st, class_name=self.klass, session='2025/2026').exists())
+        self.client.logout()
+        self.assertTrue(self.client.login(username='abena.darko', password=PW))
+
+    def test_admission_numbers_count_up_and_usernames_stay_unique(self):
+        self.login('admin')
+        self.admit()
+        self.admit()
+        nums = sorted(Student.objects.filter(user__first_name='Abena').values_list('admission_number', flat=True))
+        self.assertTrue(nums[0].endswith('/0001') and nums[1].endswith('/0002'))
+        self.assertEqual(User.objects.filter(username__startswith='abena.darko').count(), 2)
+        self.assertEqual(len(set(Student.objects.values_list('student_id', flat=True))), Student.objects.count())
+
+    def test_admission_needs_a_class(self):
+        self.login('admin')
+        r = self.admit(class_name='')
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Student.objects.filter(user__first_name='Abena').exists())
+
+    def test_existing_pupil_tab_still_enrols_a_current_student(self):
+        self.login('admin')
+        jhs2 = Class.objects.create(name='JHS 2A', level='jhs', grade_level=2)
+        r = self.client.post(reverse('record_create', args=['enrollments']),
+                             {'mode': 'existing', 'student': self.student.pk, 'class_name': jhs2.pk, 'session': '2026/2027'})
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(Enrollment.objects.filter(student=self.student, class_name=jhs2).exists())
+
+    def test_staff_get_a_staff_id(self):
+        self.login('admin')
+        self.client.post(reverse('record_create', args=['teachers']),
+                         {'first_name': 'Esi', 'last_name': 'Boateng', 'password': PW})
+        t = Teacher.objects.get(user__last_name='Boateng')
+        self.assertRegex(t.employee_id, r'^TS-T-[A-Z2-9]{6}$')
+        a = Accountant.objects.create(user=User.objects.create_user('acc2', password=PW, role='accountant'))
+        self.assertRegex(a.employee_id, r'^TS-A-[A-Z2-9]{6}$')
+
+    def test_class_is_named_from_level_year_and_stream(self):
+        self.login('admin')
+        r = self.client.post(reverse('record_create', args=['classes']),
+                             {'level': 'jhs', 'grade_level': 2, 'stream': 'b'})
+        self.assertEqual(r.status_code, 302)
+        c = Class.objects.get(name='JHS 2B')
+        self.assertEqual((c.level, c.grade_level), ('jhs', 2))
+        self.client.post(reverse('record_create', args=['classes']), {'level': 'creche'})
+        self.assertTrue(Class.objects.filter(name='Creche', level='creche').exists())
+
+    def test_class_year_must_fit_the_level_and_names_are_unique(self):
+        self.login('admin')
+        r = self.client.post(reverse('record_create', args=['classes']), {'level': 'jhs', 'grade_level': 5})
+        self.assertEqual(r.status_code, 200)
+        self.client.post(reverse('record_create', args=['classes']), {'level': 'jhs', 'grade_level': 3, 'stream': 'A'})
+        r = self.client.post(reverse('record_create', args=['classes']), {'level': 'jhs', 'grade_level': 3, 'stream': 'a'})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Class.objects.filter(name='JHS 3A').count(), 1)
+
+    def test_one_subject_for_several_classes(self):
+        self.login('admin')
+        jhs2 = Class.objects.create(name='JHS 2A', level='jhs', grade_level=2)
+        r = self.client.post(reverse('record_create', args=['subjects']),
+                             {'name': 'French', 'classes': [self.klass.pk, jhs2.pk], 'teacher': self.teacher.pk})
+        self.assertEqual(r.status_code, 302)
+        subs = Subject.objects.filter(name='French')
+        self.assertEqual(subs.count(), 2)
+        self.assertEqual(len(set(subs.values_list('code', flat=True))), 2)
+        r = self.client.post(reverse('record_create', args=['subjects']), {'name': 'french', 'classes': [jhs2.pk]})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(Subject.objects.filter(name__iexact='french').count(), 2)
+
+    def test_editing_a_subject_keeps_working(self):
+        self.login('admin')
+        r = self.client.post(reverse('record_update', args=['subjects', self.subject.pk]),
+                             {'name': 'Mathematics', 'class_name': self.klass.pk, 'code': 'MTH1', 'teacher': self.teacher.pk})
+        self.assertEqual(r.status_code, 302)
+        self.subject.refresh_from_db()
+        self.assertEqual(self.subject.name, 'Mathematics')
+
+    def test_ids_cannot_be_reused_inside_a_school(self):
+        self.login('admin')
+        r = self.client.post(reverse('record_create', args=['students']), {
+            'first_name': 'Dup', 'last_name': 'Pupil', 'password': PW, 'admission_number': 'A001'})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(User.objects.filter(first_name='Dup').exists())

@@ -1,7 +1,9 @@
+import re
 from django import forms
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
+from django.utils.text import slugify
 from .models import (
     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment,
     FeeStructure, FeePayment, Timetable, AcademicSession,
@@ -26,6 +28,35 @@ class StyledFormMixin:
             else:
                 css = 'form-control'
             w.attrs.setdefault('class', css)
+            # A friendly first option instead of Django's "---------".
+            if isinstance(w, forms.Select) and not isinstance(w, forms.SelectMultiple):
+                if getattr(field, 'empty_label', None) == '---------':
+                    field.empty_label = 'Choose…'
+                elif hasattr(field, 'choices') and not hasattr(field, 'queryset'):
+                    field.choices = [(v, 'Choose…' if v == '' and l == '---------' else l) for v, l in field.choices]
+            # Browsers otherwise fill these boxes with the signed-in admin's own saved
+            # name, username and password, which looks like "old names" in a new form.
+            if isinstance(w, forms.PasswordInput):
+                w.attrs.setdefault('autocomplete', 'new-password')
+            elif not isinstance(w, (forms.CheckboxInput, forms.ClearableFileInput)):
+                w.attrs.setdefault('autocomplete', 'off')
+
+    # Optional: [('Heading', ['field', ...]), ...] to show the form in titled groups.
+    sections = None
+
+    def grouped(self):
+        if not self.sections:
+            return None
+        seen, groups = set(), []
+        for title, names in self.sections:
+            fields = [self[n] for n in names if n in self.fields and not self.fields[n].widget.is_hidden]
+            seen.update(names)
+            if fields:
+                groups.append((title, fields))
+        rest = [bf for bf in self.visible_fields() if bf.name not in seen]
+        if rest:
+            groups.append(('Other details', rest))
+        return groups
 
 
 # ── Person forms: create the login (User) and the profile together ──
@@ -34,7 +65,8 @@ class PersonForm(StyledFormMixin, forms.ModelForm):
     last_name  = forms.CharField(max_length=150)
     email      = forms.EmailField(required=False)
     phone_number = forms.CharField(max_length=15, required=False)
-    username   = forms.CharField(max_length=150)
+    username   = forms.CharField(max_length=150, required=False,
+                                 help_text="Leave blank to make one from the name, e.g. ama.mensah")
     password   = forms.CharField(
         widget=forms.PasswordInput, required=False,
         help_text="Leave blank to keep the current password.",
@@ -54,13 +86,27 @@ class PersonForm(StyledFormMixin, forms.ModelForm):
         self._style()
 
     def clean_username(self):
-        username = self.cleaned_data['username']
+        username = (self.cleaned_data.get('username') or '').strip()
+        if not username:
+            if self.instance.pk:
+                return self.instance.user.username
+            return self.suggest_username()
         qs = User.objects.filter(username=username)
         if self.instance.pk:
             qs = qs.exclude(pk=self.instance.user_id)
         if qs.exists():
             raise forms.ValidationError("That username is already taken.")
         return username
+
+    def suggest_username(self):
+        first = slugify(self.data.get(self.add_prefix('first_name'), '')).replace('-', '')
+        last = slugify(self.data.get(self.add_prefix('last_name'), '')).replace('-', '')
+        base = '.'.join(p for p in (first, last) if p)[:140] or self.role
+        name, n = base, 1
+        while User.objects.filter(username=name).exists():
+            n += 1
+            name = f"{base}{n}"
+        return name
 
     @transaction.atomic
     def save(self, commit=True):
@@ -76,29 +122,105 @@ class PersonForm(StyledFormMixin, forms.ModelForm):
         return profile
 
 
+LOGIN_FIELDS = ['username', 'password', 'email', 'phone_number']
+
+
 class StudentForm(PersonForm):
     role = 'student'
+    # On a new pupil the form also enrols them in a class.
+    class_name = forms.ModelChoiceField(queryset=Class.objects.none(), required=False, label='Class',
+                                        help_text='The class the pupil joins.')
+    session = forms.CharField(max_length=20, required=False, label='Academic year', help_text='e.g. 2026/2027')
+    require_class = False
+
+    sections = [
+        ('Pupil', ['first_name', 'other_names', 'last_name', 'gender', 'date_of_birth', 'nationality',
+                   'hometown', 'religion', 'home_address', 'previous_school']),
+        ('Admission', ['class_name', 'session', 'admission_number']),
+        ('Parent or guardian', ['guardian_name', 'guardian_relationship', 'guardian_phone', 'guardian_email',
+                                'guardian_occupation', 'guardian_address']),
+        ('Emergency and health', ['emergency_contact_name', 'emergency_contact_phone', 'blood_group',
+                                  'allergies', 'medical_notes']),
+        ('Sign-in for the pupil', LOGIN_FIELDS),
+    ]
 
     class Meta:
         model  = Student
-        fields = ['admission_number', 'date_of_birth', 'guardian_name', 'guardian_phone']
-        widgets = {'date_of_birth': forms.DateInput(attrs={'type': 'date'})}
+        fields = ['admission_number', 'other_names', 'gender', 'date_of_birth', 'nationality', 'hometown',
+                  'religion', 'home_address', 'previous_school',
+                  'guardian_name', 'guardian_relationship', 'guardian_phone', 'guardian_email',
+                  'guardian_occupation', 'guardian_address',
+                  'emergency_contact_name', 'emergency_contact_phone', 'blood_group', 'allergies', 'medical_notes']
+        widgets = {'date_of_birth': forms.DateInput(attrs={'type': 'date'}),
+                   'medical_notes': forms.Textarea(attrs={'rows': 2})}
+        help_texts = {'admission_number': 'Leave blank and ScAdmin makes one, e.g. AHA/2026/0007.'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            # Moving class is done on Enrollments, so the history is kept.
+            del self.fields['class_name'], self.fields['session']
+            self.fields['admission_number'].help_text = ''
+            self.fields['admission_number'].required = True
+        else:
+            self.fields['class_name'].queryset = Class.objects.all()
+            self.fields['class_name'].required = self.require_class
+            current = AcademicSession.current()
+            self.fields['session'].initial = current.name if current else ''
+        self.fields['date_of_birth'].widget.attrs['max'] = timezone.localdate().isoformat()
+
+    def clean_admission_number(self):
+        return (self.cleaned_data.get('admission_number') or '').strip().upper()
+
+    def clean_date_of_birth(self):
+        dob = self.cleaned_data.get('date_of_birth')
+        if dob and dob > timezone.localdate():
+            raise forms.ValidationError("The date of birth can't be in the future.")
+        return dob
+
+    def clean(self):
+        data = super().clean()
+        if not self.instance.pk and data.get('class_name') and not (data.get('session') or '').strip():
+            self.add_error('session', 'Enter the academic year, e.g. 2026/2027.')
+        return data
+
+    @transaction.atomic
+    def save(self, commit=True):
+        student = super().save(commit)
+        klass = self.cleaned_data.get('class_name')
+        if klass and 'class_name' in self.fields:
+            Enrollment.objects.get_or_create(student=student, class_name=klass,
+                                             session=self.cleaned_data['session'].strip())
+        return student
+
+
+class AdmissionForm(StudentForm):
+    """Enrolling a brand-new pupil: their details, the class, and their sign-in, in one go."""
+    require_class = True
+
+
+STAFF_ID_HELP = 'Leave blank and ScAdmin makes one, e.g. AHA-T-4K8P2M.'
 
 
 class TeacherForm(PersonForm):
     role = 'teacher'
+    sections = [('Teacher', ['first_name', 'last_name', 'employee_id', 'qualification']),
+                ('Sign-in', LOGIN_FIELDS)]
 
     class Meta:
         model  = Teacher
         fields = ['employee_id', 'qualification']
+        help_texts = {'employee_id': STAFF_ID_HELP}
 
 
 class AccountantForm(PersonForm):
     role = 'accountant'
+    sections = [('Accountant', ['first_name', 'last_name', 'employee_id']), ('Sign-in', LOGIN_FIELDS)]
 
     class Meta:
         model  = Accountant
         fields = ['employee_id']
+        help_texts = {'employee_id': STAFF_ID_HELP}
 
 
 class ParentForm(PersonForm):
@@ -136,9 +258,163 @@ def simple_form(model_cls, field_list, widget_map=None):
     return _Form
 
 
-ClassForm           = simple_form(Class, ['name', 'level', 'grade_level', 'class_teacher'])
-SubjectForm         = simple_form(Subject, ['name', 'code', 'class_name', 'teacher'])
-EnrollmentForm      = simple_form(Enrollment, ['student', 'class_name', 'session'])
+# How each level is written in a class name, and how many years it has.
+LEVEL_NAMES = {'creche': 'Creche', 'nursery': 'Nursery', 'kg': 'KG', 'primary': 'Basic', 'jhs': 'JHS'}
+LEVEL_YEARS = {'creche': 1, 'nursery': 2, 'kg': 2, 'primary': 6, 'jhs': 3}
+
+
+def class_name_for(level, year, stream=''):
+    """e.g. ('jhs', 1, 'A') -> 'JHS 1A'; ('creche', 1, '') -> 'Creche'."""
+    label = LEVEL_NAMES.get(level, '')
+    stream = (stream or '').strip().upper()
+    if LEVEL_YEARS.get(level, 1) == 1:
+        return f"{label} {stream}".strip()
+    return f"{label} {year}{stream}"
+
+
+class ClassForm(StyledFormMixin, forms.ModelForm):
+    stream = forms.CharField(max_length=10, required=False, label='Stream',
+                             help_text='Optional, e.g. A, B or Gold, when a year has more than one class.')
+
+    class Meta:
+        model  = Class
+        fields = ['level', 'grade_level', 'stream', 'name', 'class_teacher']
+        labels = {'grade_level': 'Year', 'name': 'Class name'}
+        help_texts = {
+            'level': 'JHS classes also take attendance per subject.',
+            'grade_level': 'Creche 1 · Nursery 1–2 · KG 1–2 · Basic 1–6 · JHS 1–3',
+            'name': 'Leave blank and ScAdmin names it from the level, year and stream, e.g. JHS 1A.',
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['level'].choices = [('', 'Choose a level')] + list(Class.LEVELS)
+        self.fields['grade_level'].required = False
+        self.fields['grade_level'].widget.attrs.update({'min': 1, 'max': 6})
+        self.fields['name'].required = False
+        self.fields['class_teacher'].queryset = Teacher.objects.select_related('user').order_by('user__last_name')
+        self.fields['class_teacher'].help_text = 'Takes the daily morning register.'
+        for f in ('level', 'grade_level', 'stream', 'name'):
+            self.fields[f].widget.attrs['data-class-part'] = f
+        self._style()
+
+    def clean(self):
+        data = super().clean()
+        level = data.get('level')
+        if not level:
+            return data
+        years = LEVEL_YEARS[level]
+        year = data.get('grade_level') or (1 if years == 1 else None)
+        if year is None:
+            self.add_error('grade_level', f'Enter the year (1 to {years}).')
+            return data
+        if not 1 <= year <= years:
+            self.add_error('grade_level', f"{dict(Class.LEVELS)[level]} runs from year 1 to {years}."
+                           if years > 1 else f"{dict(Class.LEVELS)[level]} has one year, so use 1.")
+            return data
+        data['grade_level'] = year
+        name = (data.get('name') or '').strip() or class_name_for(level, year, data.get('stream'))
+        data['name'] = name
+        if Class.objects.filter(name__iexact=name).exclude(pk=self.instance.pk).exists():
+            self.add_error('name', f'Your school already has a class called {name}. Add a stream, e.g. {name}B.'
+                           if not data.get('stream') else f'Your school already has a class called {name}.')
+        return data
+
+
+class SubjectForm(StyledFormMixin, forms.ModelForm):
+    """A new subject can go to several classes at once (one subject per class)."""
+    classes = forms.ModelMultipleChoiceField(
+        queryset=Class.objects.none(), required=False, widget=forms.CheckboxSelectMultiple, label='Classes',
+        help_text='Tick every class that takes this subject. Each gets its own subject and code.')
+
+    class Meta:
+        model  = Subject
+        fields = ['name', 'code', 'class_name', 'teacher']
+        labels = {'name': 'Subject', 'class_name': 'Class'}
+        help_texts = {'code': 'Leave blank and ScAdmin makes one, e.g. MAT-JHS1A.'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['code'].required = False
+        self.fields['teacher'].queryset = Teacher.objects.select_related('user').order_by('user__last_name')
+        if self.instance.pk:
+            del self.fields['classes']
+        else:
+            del self.fields['class_name']
+            self.fields['classes'].queryset = Class.objects.all()
+            self.fields['classes'].required = True
+            self.order_fields(['name', 'classes', 'teacher', 'code'])
+        self.created = []
+        self._style()
+
+    @staticmethod
+    def make_code(name, klass, wanted='', taken=()):
+        """e.g. Mathematics in JHS 1A -> MAT-JHS1A (10 characters at most, never reused)."""
+        base = wanted or re.sub(r'[^A-Za-z]', '', name).upper()[:3] or 'SUB'
+        code = f"{base}-{re.sub(r'[^A-Za-z0-9]', '', klass.name).upper()}"[:10]
+        candidate, n = code, 1
+        while candidate in taken or Subject.objects.filter(code=candidate).exists():
+            n += 1
+            candidate = f"{code[:10 - len(str(n))]}{n}"
+        return candidate
+
+    def clean(self):
+        data = super().clean()
+        name = (data.get('name') or '').strip()
+        code = (data.get('code') or '').strip().upper()
+        data['code'] = code
+        targets = list(data.get('classes') or []) if 'classes' in self.fields else \
+            ([data['class_name']] if data.get('class_name') else [])
+        for klass in targets:
+            clash = Subject.objects.filter(class_name=klass, name__iexact=name).exclude(pk=self.instance.pk)
+            if name and clash.exists():
+                self.add_error('classes' if 'classes' in self.fields else 'name',
+                               f'{klass} already has {name}.')
+        if 'classes' in self.fields and code and len(targets) == 1 and Subject.objects.filter(code=code).exists():
+            self.add_error('code', 'Another subject in your school already uses this code.')
+        return data
+
+    def _post_clean(self):
+        if 'classes' in self.fields:
+            return        # new subjects are checked in clean() and created one per class in save()
+        if not self.cleaned_data.get('code'):
+            self.cleaned_data['code'] = self.instance.code    # keep the code it already had
+        super()._post_clean()
+
+    @transaction.atomic
+    def save(self, commit=True):
+        if self.instance.pk:
+            return super().save(commit)
+        name, teacher = self.cleaned_data['name'].strip(), self.cleaned_data.get('teacher')
+        classes = list(self.cleaned_data['classes'])
+        wanted = self.cleaned_data.get('code')
+        taken = set()
+        for klass in classes:
+            code = wanted if (wanted and len(classes) == 1) else self.make_code(name, klass, wanted, taken)
+            taken.add(code)
+            self.created.append(Subject.objects.create(name=name, code=code, class_name=klass, teacher=teacher))
+        self.instance = self.created[0]
+        return self.instance
+
+
+class EnrollmentForm(StyledFormMixin, forms.ModelForm):
+    """Put a pupil who is already in ScAdmin into a class, e.g. promotion to the next year."""
+    class Meta:
+        model  = Enrollment
+        fields = ['student', 'class_name', 'session']
+        labels = {'student': 'Pupil', 'class_name': 'Class', 'session': 'Academic year'}
+        help_texts = {'session': 'e.g. 2026/2027'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['student'].queryset = Student.objects.select_related('user').order_by(
+            'user__last_name', 'user__first_name')
+        self.fields['student'].empty_label = 'Choose a pupil'
+        self.fields['class_name'].empty_label = 'Choose a class'
+        if not self.instance.pk:
+            current = AcademicSession.current()
+            self.fields['session'].initial = current.name if current else ''
+        self._style()
 FeeStructureForm    = simple_form(FeeStructure, ['class_name', 'term', 'amount', 'description'],
                                   {'description': forms.Textarea(attrs={'rows': 2})})
 AcademicSessionForm = simple_form(AcademicSession, ['name', 'current_term', 'is_current'])

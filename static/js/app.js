@@ -31,6 +31,29 @@ document.addEventListener('DOMContentLoaded', function () {
       });
     };
     attForm.addEventListener('change', update);
+
+    // On a register that was already saved, a changed status needs a reason.
+    var reasonBox = attForm.querySelector('[data-att-reason]');
+    var changedStatus = function () {
+      return Array.prototype.some.call(attForm.querySelectorAll('.seg input[type=radio]'), function (r) {
+        return r.defaultChecked && !r.checked;
+      });
+    };
+    if (reasonBox) {
+      var reasonInput = reasonBox.querySelector('input');
+      attForm.addEventListener('change', function () {
+        reasonBox.classList.toggle('needed', changedStatus());
+      });
+      reasonInput.addEventListener('input', function () { reasonBox.classList.remove('missing'); });
+      attForm.addEventListener('submit', function (e) {
+        if (changedStatus() && !reasonInput.value.trim()) {
+          e.preventDefault();
+          reasonBox.classList.add('needed', 'missing');
+          reasonInput.focus();
+          reasonBox.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      });
+    }
     var all = document.querySelector('[data-mark-all]');
     if (all) all.addEventListener('click', function (e) {
       e.preventDefault();
@@ -62,6 +85,24 @@ document.addEventListener('DOMContentLoaded', function () {
     if (digits.length > 9) out += '-' + digits.slice(9);
     card.value = digits.length ? out : '';
   });
+
+  // Class form: show the name ScAdmin will use (JHS 1A) while the level, year and stream are picked
+  var classLevel = document.querySelector('[data-class-part="level"]');
+  if (classLevel) {
+    var LEVELS = { creche: ['Creche', 1], nursery: ['Nursery', 2], kg: ['KG', 2], primary: ['Basic', 6], jhs: ['JHS', 3] };
+    var part = function (n) { return document.querySelector('[data-class-part="' + n + '"]'); };
+    var showName = function () {
+      var lv = LEVELS[classLevel.value], year = part('grade_level'), stream = part('stream'), name = part('name');
+      if (!lv || !name) return;
+      year.max = lv[1];
+      var s = (stream.value || '').trim().toUpperCase();
+      name.placeholder = lv[1] === 1 ? (lv[0] + ' ' + s).trim() : lv[0] + ' ' + (year.value || '1') + s;
+    };
+    ['level', 'grade_level', 'stream'].forEach(function (n) {
+      var el = part(n); if (el) { el.addEventListener('input', showName); el.addEventListener('change', showName); }
+    });
+    showName();
+  }
 
   // Auto-submit selects marked data-autosubmit
   document.querySelectorAll('[data-autosubmit]').forEach(function (el) {

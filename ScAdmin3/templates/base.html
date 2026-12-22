@@ -9,9 +9,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v={{ asset_version }}">
   {% if tenant and tenant.brand_color and tenant.brand_color|lower != '#1e1b4b' %}<style>:root { --ink: {{ tenant.brand_color }}; --ink-2: {{ tenant.brand_color_2 }}; }</style>{% endif %}
-  <script src="{% static 'js/app.js' %}" defer></script>
+  <script src="{% static 'js/app.js' %}?v={{ asset_version }}" defer></script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
   {% include "partials/icons.html" %}

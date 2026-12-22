@@ -333,7 +333,7 @@ class User(AbstractUser, TenantModel):
 # ── Teacher Profile ───────────────────────────────────────
 class Teacher(TenantModel):
     user            = models.OneToOneField(User, on_delete=models.CASCADE)
-    employee_id     = models.CharField(max_length=20, blank=True, null=True)
+    employee_id     = models.CharField('Staff ID', max_length=20, blank=True, null=True)
     qualification   = models.CharField(max_length=100, blank=True, null=True)
     date_joined     = models.DateField(auto_now_add=True)
 
@@ -342,6 +342,13 @@ class Teacher(TenantModel):
             fields=['school', 'employee_id'], name='unique_teacher_id_per_school',
             violation_error_message='Another teacher in your school already has this staff ID.')]
 
+    def save(self, *args, **kwargs):
+        self._fill_school()
+        if not self.employee_id and self.school_id:
+            from .ids import new_staff_id
+            self.employee_id = new_staff_id(Teacher, self.school, 'T')
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.user.display_name
 
@@ -349,7 +356,7 @@ class Teacher(TenantModel):
 # ── Accountant / Bursar Profile ───────────────────────────
 class Accountant(TenantModel):
     user        = models.OneToOneField(User, on_delete=models.CASCADE)
-    employee_id = models.CharField(max_length=20, blank=True, null=True)
+    employee_id = models.CharField('Staff ID', max_length=20, blank=True, null=True)
     date_joined = models.DateField(auto_now_add=True)
 
     class Meta:
@@ -357,23 +364,76 @@ class Accountant(TenantModel):
             fields=['school', 'employee_id'], name='unique_accountant_id_per_school',
             violation_error_message='Another accountant in your school already has this staff ID.')]
 
+    def save(self, *args, **kwargs):
+        self._fill_school()
+        if not self.employee_id and self.school_id:
+            from .ids import new_staff_id
+            self.employee_id = new_staff_id(Accountant, self.school, 'A')
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.user.display_name
 
 
 # ── Student Profile ───────────────────────────────────────
 class Student(TenantModel):
+    GENDERS = (('female', 'Female'), ('male', 'Male'))
+    BLOOD_GROUPS = [(g, g) for g in ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')]
+
     user             = models.OneToOneField(User, on_delete=models.CASCADE)
-    admission_number = models.CharField(max_length=20)
-    date_of_birth    = models.DateField(blank=True, null=True)
-    guardian_name    = models.CharField(max_length=100, blank=True, null=True)
-    guardian_phone   = models.CharField(max_length=15, blank=True, null=True)
+    # Both are made automatically when the pupil is admitted (see core/ids.py).
+    student_id       = models.CharField('Student ID', max_length=20, blank=True, editable=False)
+    admission_number = models.CharField(max_length=20, blank=True)
     date_admitted    = models.DateField(auto_now_add=True)
 
+    # Personal details
+    other_names      = models.CharField('Other names', max_length=100, blank=True)
+    gender           = models.CharField(max_length=10, choices=GENDERS, blank=True)
+    date_of_birth    = models.DateField(blank=True, null=True)
+    nationality      = models.CharField(max_length=50, blank=True, default='Ghanaian')
+    hometown         = models.CharField(max_length=80, blank=True)
+    religion         = models.CharField(max_length=40, blank=True)
+    home_address     = models.CharField('Home address', max_length=200, blank=True,
+                                        help_text='House number, street, town or digital address')
+    previous_school  = models.CharField('Previous school', max_length=120, blank=True)
+
+    # Guardian
+    guardian_name    = models.CharField(max_length=100, blank=True, null=True)
+    guardian_relationship = models.CharField('Relationship', max_length=30, blank=True,
+                                             help_text='e.g. Mother, Father, Aunt')
+    guardian_phone   = models.CharField(max_length=15, blank=True, null=True)
+    guardian_email   = models.EmailField('Guardian email', blank=True)
+    guardian_occupation = models.CharField('Guardian occupation', max_length=100, blank=True)
+    guardian_address = models.CharField('Guardian address', max_length=200, blank=True)
+
+    # Emergency and health
+    emergency_contact_name  = models.CharField('Emergency contact', max_length=100, blank=True,
+                                               help_text='Someone other than the guardian, if possible')
+    emergency_contact_phone = models.CharField('Emergency phone', max_length=15, blank=True)
+    blood_group      = models.CharField(max_length=3, choices=BLOOD_GROUPS, blank=True)
+    allergies        = models.CharField('Allergies', max_length=200, blank=True)
+    medical_notes    = models.TextField('Medical notes', blank=True,
+                                        help_text='Conditions, medication or anything a teacher should know')
+
     class Meta:
-        constraints = [models.UniqueConstraint(
-            fields=['school', 'admission_number'], name='unique_admission_number_per_school',
-            violation_error_message='Another pupil in your school already has this admission number.')]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['school', 'admission_number'], name='unique_admission_number_per_school',
+                violation_error_message='Another pupil in your school already has this admission number.'),
+            models.UniqueConstraint(
+                fields=['school', 'student_id'], name='unique_student_id_per_school',
+                violation_error_message='Another pupil in your school already has this student ID.'),
+        ]
+
+    def save(self, *args, **kwargs):
+        self._fill_school()
+        if self.school_id:
+            from .ids import new_admission_number, new_student_id
+            if not self.student_id:
+                self.student_id = new_student_id(Student, self.school)
+            if not self.admission_number:
+                self.admission_number = new_admission_number(Student, self.school)
+        super().save(*args, **kwargs)
 
     def clean(self):
         # The school's plan sets how many pupils it can have.

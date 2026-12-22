@@ -4,14 +4,25 @@
 {% block page_title %}{{ title }}{% endblock %}
 {% block page_subtitle %}{{ subtitle }}{% endblock %}
 {% block content %}
+{% if mode %}
+<div class="seg seg-lg form-tabs" role="tablist" aria-label="Who are you enrolling?">
+  <a href="{% url 'record_create' 'enrollments' %}" class="seg-link {% if mode == 'new' %}on{% endif %}" role="tab" {% if mode == 'new' %}aria-selected="true"{% endif %}>{% icon 'plus' 'i-sm' %} New pupil</a>
+  <a href="{% url 'record_create' 'enrollments' %}?mode=existing" class="seg-link {% if mode == 'existing' %}on{% endif %}" role="tab" {% if mode == 'existing' %}aria-selected="true"{% endif %}>{% icon 'users' 'i-sm' %} Existing pupil</a>
+</div>
+{% endif %}
 <div class="card form-card">
+  {% if mode == 'new' %}<p class="muted form-lead">Enter the pupil's details and pick their class. ScAdmin gives them an admission number and a student ID when you save.</p>
+  {% elif mode == 'existing' %}<p class="muted form-lead">Use this to move a pupil to a new class or a new academic year, e.g. promotion from JHS 1 to JHS 2.</p>{% endif %}
+  {% if ids %}<div class="id-chips">{% for label, value in ids %}<span class="id-chip"><span class="faint">{{ label }}</span> <strong>{{ value|default:"—" }}</strong></span>{% endfor %}</div>{% endif %}
   {% if intro %}<div class="alert info" style="white-space:pre-line">{{ intro }}</div>{% endif %}
   {% if empty_note %}<div class="alert warning">{{ empty_note }}</div>{% endif %}
-  <form method="post" enctype="multipart/form-data" novalidate>
+  <form method="post" enctype="multipart/form-data" novalidate autocomplete="off">
     {% csrf_token %}
+    {% if mode %}<input type="hidden" name="mode" value="{{ mode }}">{% endif %}
     {% include "partials/form_fields.html" %}
     <div class="form-actions">
-      <button type="submit" class="btn btn-primary">{{ submit_label|default:"Save" }}</button>
+      <button type="submit" class="btn btn-primary">{% if mode == 'new' %}Admit pupil{% else %}{{ submit_label|default:"Save" }}{% endif %}</button>
+      {% if add_another %}<button type="submit" name="another" value="1" class="btn btn-light">Save and add another</button>{% endif %}
       <a href="{{ cancel_url|default:'/' }}" class="btn btn-ghost">Cancel</a>
       {% if delete_url %}<a href="{{ delete_url }}" class="btn btn-ghost danger-text" style="margin-left:auto">{% icon 'trash' 'i-sm' %} Delete</a>{% endif %}
       {% if extra_link %}<a href="{{ extra_link.1 }}" class="link small" style="margin-left:auto">{{ extra_link.0 }} →</a>{% endif %}

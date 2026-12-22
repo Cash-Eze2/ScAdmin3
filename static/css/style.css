@@ -726,3 +726,102 @@ label.plan-card { cursor: pointer; }
   .role-card { padding: 12px 14px; }
   .role-icon { width: 40px; height: 40px; }
 }
+
+/* ── Attendance: history, entries and corrections ───────── */
+.card.flush > .list { padding: 14px 22px 8px; }
+.trail { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 11.5px; color: var(--faint); text-decoration: none; }
+.trail:hover, .trail:focus-visible { color: var(--ink); text-decoration: underline; }
+.att-reason { padding: 16px 22px 0; max-width: 560px; }
+.att-totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.att-totals.wide { grid-template-columns: repeat(5, 1fr); }
+.att-totals > * { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px;
+  background: var(--surface); box-shadow: var(--shadow); color: var(--ink); text-decoration: none; min-width: 0; }
+.att-aside .att-totals > *, aside .att-totals > * { background: #F6F5F1; box-shadow: none; }
+.att-totals strong { font: 600 22px var(--serif); }
+.att-totals span { font-size: 12px; color: var(--muted); }
+.att-totals .red strong { color: var(--red); }
+.att-totals .gold strong { color: #7A5E0C; }
+.att-totals .blue strong { color: var(--blue); }
+.att-totals a:hover { outline: 2px solid var(--ink-soft); }
+.att-pending { display: flex; gap: 12px; align-items: center; color: var(--text); text-decoration: none; }
+.att-pending:hover { box-shadow: var(--shadow-lg); }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; margin: 0; }
+.facts dt { font-size: 12px; color: var(--muted); }
+.facts dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.timeline > li { align-items: flex-start; }
+.timeline .grow { display: flex; flex-direction: column; gap: 2px; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+legend.label { font-weight: 600; font-size: 13px; margin-bottom: 6px; padding: 0; }
+.corr-row { display: flex; gap: 16px; align-items: flex-start; padding: 16px 22px; border-top: 1px solid var(--line); }
+.corr-row:first-of-type { border-top: 0; }
+.corr-row .grow { flex: 1; min-width: 0; }
+.corr-actions { display: flex; flex-direction: column; gap: 8px; width: 260px; flex: none; }
+.corr-actions .form-actions { margin: 0; display: flex; gap: 8px; }
+.filters { display: flex; flex-direction: column; gap: 14px; }
+.filter-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.filter-fields label { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 150px; flex: 1 1 150px; }
+.filter-fields .btn { flex: none; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--line); }
+@media (max-width: 720px) {
+  .att-totals, .att-totals.wide { grid-template-columns: repeat(2, 1fr); }
+  .att-totals.wide > :first-child { grid-column: 1 / -1; }
+  .facts { grid-template-columns: 1fr; }
+  .corr-row { flex-direction: column; }
+  .corr-actions { width: 100%; }
+  .filter-fields label { flex-basis: 100%; }
+  .filter-fields .btn { width: 100%; }
+  .att-reason { padding: 14px 16px 0; }
+}
+
+/* ── Sign-in: ScAdmin first, the school's own logo and name below ── */
+.auth-brand { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; }
+.auth-wordmark { display: flex; align-items: center; gap: 12px; font: 600 32px/1 var(--serif); color: #fff; letter-spacing: -.01em; }
+.auth-mark { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; flex: none;
+  background: linear-gradient(145deg, #E2C35A, var(--gold)); color: var(--ink); font: 600 22px var(--serif); }
+.auth-school { display: flex; align-items: center; gap: 12px; max-width: 100%; padding: 8px 16px 8px 8px;
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; }
+.auth-school-logo { width: 44px; height: 44px; flex: none; border-radius: 10px; background: #fff; object-fit: contain; padding: 4px; }
+.auth-school-logo.initial { display: grid; place-items: center; padding: 0; color: var(--ink); font: 600 20px var(--serif); }
+.auth-school-name { display: flex; flex-direction: column; min-width: 0; color: #fff; font-weight: 600; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
+.auth-school-name small { font-weight: 500; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #9C99C2; }
+.auth-tag { color: #CFCDE6; font-size: 14px; }
+.step-label { font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); font-weight: 600; margin: 0 0 8px; }
+
+/* Step 1: compact account-type choice */
+.role-opt { position: relative; display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 14px 10px 10px;
+  background: var(--surface); border: 1.5px solid var(--line); border-radius: 14px; cursor: pointer; font-weight: 400;
+  transition: border-color .15s, box-shadow .15s, background .15s; }
+.role-list { gap: 8px; }
+.role-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.role-opt .role-icon { width: 38px; height: 38px; border-radius: 10px; }
+.role-opt .role-text strong { font-size: 14.5px; }
+.role-opt .role-text small { font-size: 12.5px; }
+.role-opt:hover { border-color: #C9C6E0; }
+.role-tick { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; color: transparent; flex: none; }
+.role-opt:has(input:checked) { border-color: var(--ink); background: #FBFAFF; box-shadow: 0 0 0 3px var(--ink-soft); }
+.role-opt:has(input:checked) .role-icon { background: var(--ink); color: #fff; }
+.role-opt:has(input:checked) .role-tick { background: var(--ink); border-color: var(--ink); color: #fff; }
+.role-opt:has(input:focus-visible) { box-shadow: 0 0 0 3px rgba(30,27,75,.25); }
+.role-continue { margin-top: 18px; gap: 8px; }
+.role-continue[disabled] { opacity: .45; cursor: not-allowed; box-shadow: none; }
+
+@media (max-width: 720px) {
+  .auth-art { padding: 22px 20px 20px; }
+  .auth-art .auth-claim, .auth-art .auth-trust { display: none; }
+  .auth-brand { gap: 14px; }
+  .auth-wordmark { font-size: 26px; }
+  .auth-mark { width: 36px; height: 36px; font-size: 19px; border-radius: 10px; }
+  .auth-school-logo { width: 38px; height: 38px; }
+  .auth-form { padding: 24px 18px 32px; }
+  .auth-card h1 { font-size: 27px; }
+  .auth-card .lead { margin-bottom: 18px; }
+}
+
+/* School logo preview */
+.preview-crest { width: 52px; height: 52px; display: grid; place-items: center; color: var(--ink); font: 600 22px var(--serif); }
+.preview-crest img[hidden] { display: none; }
+[data-logo-note].error { color: var(--red); }
+.card > .card-title { margin-bottom: 12px; }
+form.card > .form-field + .form-field, form.card > fieldset.form-field + .form-field { margin-top: 14px; }
+.form-control.form-color { width: 64px; height: 40px; padding: 4px; cursor: pointer; }
+.facts .full { grid-column: 1 / -1; }

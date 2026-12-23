@@ -1,0 +1,28 @@
+{% extends "auth_base.html" %}
+{% load scadmin %}
+{% block title %}Confirm it's you{% endblock %}
+{% block card %}
+<a href="{% url 'platform_home' %}" class="link small">{% icon 'back' 'i-sm' %} Back to the platform console</a>
+<div class="shield-badge mt">{% icon 'shield' 'i-lg' %}</div>
+<h1>Confirm it's you</h1>
+<p class="lead">{% if use_backup %}Enter one of your backup codes. Each code works once.{% else %}Django admin shows every school's raw data, so it asks for a fresh code from your authenticator app.{% endif %}</p>
+<form method="post">
+  {% csrf_token %}
+  <input type="hidden" name="next" value="{{ next }}">
+  <input type="hidden" name="mode" value="{% if use_backup %}backup{% else %}totp{% endif %}">
+  <div class="form-field">
+    <label for="code" class="sr-only">Code</label>
+    {% if use_backup %}
+      <input class="form-control code-input" id="code" name="code" placeholder="abcd-1234" autocomplete="one-time-code" required autofocus>
+    {% else %}
+      <input class="form-control code-input" id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7"
+             placeholder="000000" autocomplete="one-time-code" required autofocus>
+    {% endif %}
+  </div>
+  <button class="btn btn-primary btn-block mt">Confirm</button>
+</form>
+<p class="mt small">
+  {% if use_backup %}<a class="link" href="?next={{ next|urlencode }}">Use my authenticator app instead</a>
+  {% else %}<a class="link" href="?backup=1&next={{ next|urlencode }}">Lost your phone? Use a backup code</a>{% endif %}
+</p>
+{% endblock %}

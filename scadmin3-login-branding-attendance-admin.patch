@@ -1,0 +1,2604 @@
+diff --git a/.env.example b/.env.example
+index 0355022..d1f336d 100644
+--- a/.env.example
++++ b/.env.example
+@@ -24,3 +24,10 @@ IDV_PROVIDER=test
+ DOJAH_BASE_URL=https://sandbox.dojah.io
+ DOJAH_APP_ID=
+ DOJAH_SECRET_KEY=
++
++# Django admin (platform owner only, main ScAdmin address only).
++# BEFORE GOING LIVE change admin/ to a random path, e.g. ops-7f3k9q2m/ (no leading /, ending in /).
++# Generate one with:  python -c "import secrets; print('ops-' + secrets.token_hex(5) + '/')"
++# It asks for a fresh 2-step code if the last one was entered more than this many hours ago.
++ADMIN_URL=admin/
++ADMIN_CODE_MAX_AGE_HOURS=12
+diff --git a/ScAdmin3/settings.py b/ScAdmin3/settings.py
+index f02d896..a85dbfd 100755
+--- a/ScAdmin3/settings.py
++++ b/ScAdmin3/settings.py
+@@ -42,6 +42,11 @@ BILLING_GRACE_DAYS = config('BILLING_GRACE_DAYS', default=7, cast=int)
+ # Platform owners can see every school, so 2-step sign-in is required for them.
+ PLATFORM_REQUIRE_2FA = config('PLATFORM_REQUIRE_2FA', default=True, cast=bool)
+ 
++# Django admin (platform owner only). Put it at an address that's hard to guess, e.g.
++# ADMIN_URL=ops-7f3k2/ , and ask for a fresh 2-step code before it opens.
++ADMIN_URL = config('ADMIN_URL', default='admin/').strip().strip('/') + '/'
++ADMIN_CODE_MAX_AGE_HOURS = config('ADMIN_CODE_MAX_AGE_HOURS', default=12, cast=int)
++
+ 
+ # Application definition
+ AUTH_USER_MODEL = 'core.User'
+diff --git a/ScAdmin3/templates/attendance_corrections.html b/ScAdmin3/templates/attendance_corrections.html
+new file mode 100644
+index 0000000..851bdbc
+--- /dev/null
++++ b/ScAdmin3/templates/attendance_corrections.html
+@@ -0,0 +1,48 @@
++{% extends "page_base.html" %}
++{% load scadmin %}
++{% block title %}Attendance corrections{% endblock %}
++{% block page_title %}Attendance corrections{% endblock %}
++{% block page_subtitle %}{% if request.user.role == 'admin' %}Teachers' requests to fix entries from earlier days{% else %}Your requests to fix entries from earlier days{% endif %}{% endblock %}
++{% block top_actions %}<a href="{% url 'attendance_home' %}" class="btn btn-light">{% icon 'back' %} Attendance</a>{% endblock %}
++{% block content %}
++<section class="card flush">
++  <div class="card-head pad"><span class="card-title">Waiting</span>{% if pending %}<span class="badge gold" style="margin-left:auto">{{ pending|length }}</span>{% endif %}</div>
++  {% for r in pending %}{% with rec=r.record %}
++  <div class="corr-row">
++    <div class="grow">
++      <div class="title"><a class="link" href="{% url 'attendance_entry' r.kind rec.pk %}">{{ rec.student.user.display_name }}</a>
++        <span class="muted small">· {% if r.kind == 'register' %}{{ rec.class_name }} register{% else %}{{ rec.subject.name }}, {{ rec.subject.class_name }}{% endif %} · {{ rec.date|date:"D j M" }}</span></div>
++      <div class="small mt-sm"><span class="badge">{{ rec.get_status_display }}</span> → <span class="badge gold">{{ r.get_requested_status_display }}</span>
++        <span class="muted">· {{ r.requested_by.display_name|default:"A teacher" }}, {{ r.requested_at|date:"j M H:i" }}</span></div>
++      <div class="small mt-sm">“{{ r.reason }}”</div>
++    </div>
++    {% if request.user.role == 'admin' %}
++    <form method="post" class="corr-actions">{% csrf_token %}
++      <input type="hidden" name="pk" value="{{ r.pk }}">
++      <label class="sr-only" for="note{{ r.pk }}">Note to the teacher</label>
++      <input id="note{{ r.pk }}" name="review_note" class="form-control form-sm" maxlength="200" placeholder="Note (needed to decline)">
++      <div class="form-actions">
++        <button class="btn btn-sm btn-primary" name="action" value="approve">{% icon 'check' 'i-sm' %} Approve</button>
++        <button class="btn btn-sm btn-light" name="action" value="decline">{% icon 'x' 'i-sm' %} Decline</button>
++      </div>
++    </form>
++    {% else %}<span class="badge gold">Waiting</span>{% endif %}
++  </div>
++  {% endwith %}{% empty %}
++  <div class="empty">{% icon 'check' %}Nothing waiting.{% if request.user.role == 'teacher' %} To ask for a correction, open an entry from an earlier day's register.{% endif %}</div>
++  {% endfor %}
++</section>
++
++{% if done %}
++<section class="card flush mt">
++  <div class="card-head pad"><span class="card-title">Recently reviewed</span></div>
++  <ul class="list">
++    {% for r in done %}{% with rec=r.record %}
++    <li><span class="grow"><span class="title">{{ rec.student.user.display_name }} · {{ rec.date|date:"j M" }} · {{ r.get_requested_status_display }}</span>
++      <span class="muted small">{{ r.requested_by.display_name|default:"A teacher" }}: “{{ r.reason }}”{% if r.review_note %} · {{ r.reviewed_by.display_name }}: “{{ r.review_note }}”{% endif %}</span></span>
++      <span class="badge {% if r.state == 'approved' %}green{% else %}red{% endif %}">{{ r.get_state_display }}</span></li>
++    {% endwith %}{% endfor %}
++  </ul>
++</section>
++{% endif %}
++{% endblock %}
+diff --git a/ScAdmin3/templates/attendance_entry.html b/ScAdmin3/templates/attendance_entry.html
+new file mode 100644
+index 0000000..1f46f2d
+--- /dev/null
++++ b/ScAdmin3/templates/attendance_entry.html
+@@ -0,0 +1,83 @@
++{% extends "page_base.html" %}
++{% load scadmin %}
++{% block title %}Attendance entry · {{ rec.student.user.display_name }}{% endblock %}
++{% block page_title %}{{ rec.student.user.display_name }}{% endblock %}
++{% block page_subtitle %}{% if kind == 'register' %}Morning register · {{ rec.class_name }}{% else %}{{ rec.subject.name }} lesson · {{ rec.subject.class_name }}{% endif %} · {{ rec.date|date:"D j M Y" }}{% endblock %}
++{% block top_actions %}<a href="{{ back_url }}" class="btn btn-light">{% icon 'back' %} Back to the {% if kind == 'register' %}register{% else %}lesson{% endif %}</a>{% endblock %}
++{% block content %}
++<section class="grid grid-wide">
++  <div class="stack">
++    <div class="card">
++      <div class="card-head"><span class="card-title">Entry</span>
++        <span class="badge {% if rec.status == 'present' %}green{% elif rec.status == 'absent' %}red{% elif rec.status == 'late' %}gold{% else %}blue{% endif %}" style="margin-left:auto">{{ rec.get_status_display }}</span></div>
++      <dl class="facts">
++        <div><dt>Recorded by</dt><dd>{{ rec.recorded_by.display_name|default:"Not known (taken before history was kept)" }}</dd></div>
++        <div><dt>Recorded at</dt><dd>{% if rec.recorded_at %}{{ rec.recorded_at|date:"j M Y, H:i" }}{% else %}Not known{% endif %}</dd></div>
++        {% if changes %}
++        <div><dt>Last edited by</dt><dd>{{ rec.marked_by.display_name|default:"—" }}</dd></div>
++        <div><dt>Last edited at</dt><dd>{{ rec.marked_at|date:"j M Y, H:i" }}</dd></div>
++        {% else %}<div class="full"><dt>Changes</dt><dd>None since it was recorded</dd></div>{% endif %}
++        {% if rec.note %}<div><dt>Note</dt><dd>{{ rec.note }}</dd></div>{% endif %}
++        {% if rec.correction_reason %}<div><dt>Reason for last correction</dt><dd>{{ rec.correction_reason }}</dd></div>{% endif %}
++      </dl>
++    </div>
++
++    <div class="card flush">
++      <div class="card-head pad"><span class="card-title">History</span></div>
++      <ul class="list timeline">
++        {% for c in changes %}
++        <li><span class="grow"><span class="title">{{ c.get_old_status_display }} → {{ c.get_new_status_display }}{% if c.old_note != c.new_note %} · note changed{% endif %}</span>
++          <span class="muted small">{{ c.changed_by.display_name|default:"Someone" }} · {{ c.changed_at|date:"j M Y, H:i" }}{% if c.reason %} · “{{ c.reason }}”{% endif %}</span></span></li>
++        {% endfor %}
++        <li><span class="grow"><span class="title">Recorded</span>
++          <span class="muted small">{{ rec.recorded_by.display_name|default:"Not known" }}{% if rec.recorded_at %} · {{ rec.recorded_at|date:"j M Y, H:i" }}{% endif %}</span></span></li>
++      </ul>
++    </div>
++  </div>
++
++  <div class="stack">
++    {% if can_edit %}
++    <form method="post" class="card">{% csrf_token %}
++      <input type="hidden" name="action" value="correct">
++      <div class="card-title">Correct this entry</div>
++      <p class="muted small">The current entry is kept in the history.</p>
++      {% include "partials/att_status_fields.html" %}
++      <div class="form-field"><label for="note">Note</label>
++        <input id="note" name="note" class="form-control" maxlength="120" value="{{ rec.note }}"></div>
++      <div class="form-field"><label for="reason">Reason for the correction</label>
++        <input id="reason" name="reason" class="form-control" maxlength="200" required placeholder="e.g. Parent sent a sick note"></div>
++      <div class="form-actions"><button class="btn btn-primary">{% icon 'check' %} Save correction</button></div>
++    </form>
++    {% elif my_pending %}
++    <div class="card">
++      <div class="card-title">Correction requested</div>
++      <p>You asked for <strong>{{ my_pending.get_requested_status_display }}</strong> on {{ my_pending.requested_at|date:"j M, H:i" }}: “{{ my_pending.reason }}”.</p>
++      <p class="muted small">The school admin will approve or decline it. You'll see the result here and under Corrections.</p>
++    </div>
++    {% else %}
++    <form method="post" class="card">{% csrf_token %}
++      <input type="hidden" name="action" value="request">
++      <div class="card-title">Ask for a correction</div>
++      <p class="muted small">Earlier days are corrected by the school admin. Say what the entry should be and why.</p>
++      {% include "partials/att_status_fields.html" %}
++      <div class="form-field"><label for="reason">Reason</label>
++        <input id="reason" name="reason" class="form-control" maxlength="200" required placeholder="e.g. She arrived at 8:20, so she was late, not absent"></div>
++      <div class="form-actions"><button class="btn btn-primary">{% icon 'send' %} Send request</button></div>
++    </form>
++    {% endif %}
++
++    {% if requests %}
++    <div class="card flush">
++      <div class="card-head pad"><span class="card-title">Correction requests</span></div>
++      <ul class="list">
++        {% for r in requests %}
++        <li><span class="grow"><span class="title">{{ r.get_requested_status_display }} · {{ r.requested_by.display_name|default:"A teacher" }}</span>
++          <span class="muted small">“{{ r.reason }}”{% if r.review_note %} · Admin: “{{ r.review_note }}”{% endif %}</span></span>
++          <span class="badge {% if r.state == 'approved' %}green{% elif r.state == 'declined' %}red{% else %}gold{% endif %}">{{ r.get_state_display }}</span></li>
++        {% endfor %}
++      </ul>
++    </div>
++    {% endif %}
++  </div>
++</section>
++{% endblock %}
+diff --git a/ScAdmin3/templates/attendance_history.html b/ScAdmin3/templates/attendance_history.html
+new file mode 100644
+index 0000000..a34204b
+--- /dev/null
++++ b/ScAdmin3/templates/attendance_history.html
+@@ -0,0 +1,87 @@
++{% extends "page_base.html" %}
++{% load scadmin %}
++{% block title %}Attendance history{% endblock %}
++{% block page_title %}Attendance history{% endblock %}
++{% block page_subtitle %}{{ start|date:"j M" }} – {{ end|date:"j M Y" }} · {% if kind == 'lesson' %}JHS lessons{% else %}Morning register{% endif %}{% if request.user.role == 'teacher' %} · your {% if kind == 'lesson' %}subjects{% else %}classes{% endif %}{% endif %}{% endblock %}
++{% block top_actions %}
++<a href="?{{ query }}&export=csv" class="btn btn-light">{% icon 'download' %} Download CSV</a>
++<a href="{% url 'attendance_home' %}" class="btn btn-light">{% icon 'back' %} Attendance</a>
++{% endblock %}
++{% block content %}
++<form method="get" class="card filters mb">
++  <div class="seg seg-lg" role="tablist" aria-label="Attendance type">
++    <a href="?kind=register&from={{ start|date:'Y-m-d' }}&to={{ end|date:'Y-m-d' }}" class="seg-link {% if kind == 'register' %}on{% endif %}">By class</a>
++    <a href="?kind=lesson&from={{ start|date:'Y-m-d' }}&to={{ end|date:'Y-m-d' }}" class="seg-link {% if kind == 'lesson' %}on{% endif %}">By subject</a>
++  </div>
++  <input type="hidden" name="kind" value="{{ kind }}">
++  <div class="filter-fields">
++    {% if kind == 'register' %}
++    <label>Class<select name="class" class="form-control"><option value="">{% if request.user.role == 'admin' %}Whole school{% else %}All my classes{% endif %}</option>
++      {% for c in classes %}<option value="{{ c.pk }}" {% if picked == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
++    {% else %}
++    <label>Subject<select name="subject" class="form-control"><option value="">{% if request.user.role == 'admin' %}All subjects{% else %}All my subjects{% endif %}</option>
++      {% for s in subjects %}<option value="{{ s.pk }}" {% if picked == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }} · {{ s.class_name }}</option>{% endfor %}</select></label>
++    {% endif %}
++    <label>From<input type="date" name="from" value="{{ start|date:'Y-m-d' }}" class="form-control"></label>
++    <label>To<input type="date" name="to" value="{{ end|date:'Y-m-d' }}" class="form-control"></label>
++    <label>Status<select name="status" class="form-control"><option value="">Any</option>
++      {% for v, l in statuses %}<option value="{{ v }}" {% if v == status %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>
++    <button class="btn btn-primary">{% icon 'search' 'i-sm' %} Show</button>
++  </div>
++</form>
++
++<div class="att-totals wide mb">
++  <div><strong>{{ all_count }}</strong><span>Entries</span></div>
++  <div><strong>{{ totals.present }}</strong><span>Present</span></div>
++  <div class="red"><strong>{{ totals.absent }}</strong><span>Absent</span></div>
++  <div class="gold"><strong>{{ totals.late }}</strong><span>Late</span></div>
++  <div class="blue"><strong>{{ totals.excused }}</strong><span>Excused</span></div>
++</div>
++
++{% if summary %}
++<section class="card flush mb">
++  <div class="card-head pad"><span class="card-title">By class</span></div>
++  <table class="table stack-sm">
++    <thead><tr><th>Class</th><th>Days taken</th><th>In school</th><th>Absent</th><th>Late</th><th>Excused</th></tr></thead>
++    <tbody>
++      {% for row in summary %}
++      <tr><td><a class="link" href="?kind=register&class={{ row.klass.pk }}&from={{ start|date:'Y-m-d' }}&to={{ end|date:'Y-m-d' }}">{{ row.klass.name }}</a></td>
++        {% if row.st %}
++        <td data-label="Days taken">{{ row.st.days }}</td>
++        <td data-label="In school"><span class="badge {{ row.st.pct|pct_class }}">{{ row.st.pct }}%</span></td>
++        <td data-label="Absent">{{ row.st.absent }}</td><td data-label="Late">{{ row.st.late }}</td><td data-label="Excused">{{ row.st.excused }}</td>
++        {% else %}<td colspan="5" class="faint" data-label="">No register taken</td>{% endif %}
++      </tr>
++      {% endfor %}
++    </tbody>
++  </table>
++</section>
++{% endif %}
++
++<section class="card flush">
++  <table class="table stack-sm">
++    <thead><tr><th>Date</th><th>{% if kind == 'register' %}Pupil{% else %}Student{% endif %}</th><th>{% if kind == 'register' %}Class{% else %}Subject{% endif %}</th><th>Status</th><th>Recorded</th><th>Last edited</th></tr></thead>
++    <tbody>
++      {% for a in page %}
++      <tr>
++        <td data-label="Date">{{ a.date|date:"D j M" }}</td>
++        <td data-label="Name"><a class="link" href="{% url 'attendance_entry' kind a.pk %}">{{ a.student.user.display_name }}</a></td>
++        <td data-label="{% if kind == 'register' %}Class{% else %}Subject{% endif %}">{% if kind == 'register' %}{{ a.class_name }}{% else %}{{ a.subject.name }} · {{ a.subject.class_name }}{% endif %}</td>
++        <td data-label="Status"><span class="badge {% if a.status == 'present' %}green{% elif a.status == 'absent' %}red{% elif a.status == 'late' %}gold{% else %}blue{% endif %}">{{ a.get_status_display }}</span>{% if a.note %} <span class="faint small">{{ a.note }}</span>{% endif %}</td>
++        <td data-label="Recorded" class="small">{{ a.recorded_by.display_name|default:"—" }}{% if a.recorded_at %}<br><span class="faint">{{ a.recorded_at|date:"j M H:i" }}</span>{% endif %}</td>
++        <td data-label="Last edited" class="small">{% if a.n_changes %}{{ a.marked_by.display_name|default:"—" }}<br><span class="faint">{{ a.marked_at|date:"j M H:i" }} · {{ a.n_changes }} change{{ a.n_changes|pluralize }}</span>{% else %}<span class="faint">Not edited</span>{% endif %}</td>
++      </tr>
++      {% empty %}
++      <tr><td colspan="6" class="empty">{% icon 'calendar' %}No attendance for these dates.</td></tr>
++      {% endfor %}
++    </tbody>
++  </table>
++  {% if page.has_other_pages %}
++  <div class="pager pad">
++    {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?{{ query }}&page={{ page.previous_page_number }}">{% icon 'back' 'i-sm' %} Newer</a>{% endif %}
++    <span class="muted small">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
++    {% if page.has_next %}<a class="btn btn-light btn-sm" href="?{{ query }}&page={{ page.next_page_number }}">Older {% icon 'arrow' 'i-sm' %}</a>{% endif %}
++  </div>
++  {% endif %}
++</section>
++{% endblock %}
+diff --git a/ScAdmin3/templates/attendance_home.html b/ScAdmin3/templates/attendance_home.html
+index 0f90698..2a0fe07 100644
+--- a/ScAdmin3/templates/attendance_home.html
++++ b/ScAdmin3/templates/attendance_home.html
+@@ -3,6 +3,10 @@
+ {% block title %}Attendance{% endblock %}
+ {% block page_title %}Attendance{% endblock %}
+ {% block page_subtitle %}{{ day|date:"l j F Y" }} · {% if mode == 'subject' %}JHS lesson attendance{% else %}Morning class register{% endif %}{% endblock %}
++{% block top_actions %}
++<a href="{% url 'attendance_history' %}" class="btn btn-light">{% icon 'clock' %} History &amp; reports</a>
++<a href="{% url 'attendance_corrections' %}" class="btn btn-light">{% icon 'alert' %} Corrections{% if pending_count %} <span class="badge gold">{{ pending_count }}</span>{% endif %}</a>
++{% endblock %}
+ {% block content %}
+ <div class="att-switch mb">
+   <div class="seg seg-lg" role="tablist" aria-label="Attendance type">
+@@ -16,7 +20,7 @@
+   </form>
+ </div>
+ 
+-<div class="{% if levels and mode == 'class' %}grid grid-wide{% endif %}">
++<div class="{% if totals and mode == 'class' %}grid grid-wide{% endif %}">
+ <div>
+ {% if mode == 'class' %}
+   <div class="grid grid-3">
+@@ -48,7 +52,7 @@
+       <div class="muted small">{{ s.class_name }}{% if s.period %} · {{ s.period.start_time|time:"H:i" }}–{{ s.period.end_time|time:"H:i" }}{% endif %}{% if request.user.role == 'admin' %} · {{ s.teacher|default:"No teacher" }}{% endif %}</div>
+       <div class="form-actions" style="margin-top:16px">
+         <a class="btn btn-sm {% if request.user.role == 'admin' %}btn-light{% else %}btn-primary{% endif %}" href="{% url 'mark_attendance' s.pk %}?date={{ day|date:'Y-m-d' }}">
+-          {% icon 'check' 'i-sm' %} {% if request.user.role == 'admin' %}View{% elif s.taken %}Edit attendance{% else %}Take attendance{% endif %}</a>
++          {% icon 'check' 'i-sm' %} {% if s.taken %}{% if request.user.role == 'admin' %}Open{% else %}Edit attendance{% endif %}{% else %}Take attendance{% endif %}</a>
+       </div>
+     </div>
+     {% empty %}
+@@ -56,20 +60,33 @@
+       {% if request.user.role == 'teacher' %}You don't teach any JHS subjects, so there's no lesson attendance to take.{% else %}No JHS subjects yet. Set a class's level to JHS and add subjects to it.{% endif %}</div></div>
+     {% endfor %}
+   </div>
+-  {% if request.user.role == 'admin' and lessons %}<p class="muted small mt">Only each subject's own teacher can mark lesson attendance. You can view every lesson.</p>{% endif %}
++  {% if request.user.role == 'admin' and lessons %}<p class="muted small mt">Each subject's teacher marks their own lessons. You can mark any lesson when a teacher is away, and correct earlier days.</p>{% endif %}
+ {% endif %}
+ </div>
+ 
+-{% if levels and mode == 'class' %}
+-<aside class="card">
+-  <div class="card-head"><span class="card-title">{% if is_today %}Today{% else %}{{ day|date:"D j M" }}{% endif %} across school</span></div>
+-  <ul class="list">
+-    {% for l in levels %}
+-    <li><span class="grow"><span class="title">{{ l.label }}</span></span>
+-      {% if l.done == l.total %}<span class="badge green">{% icon 'check' 'i-sm' %} {{ l.done }}/{{ l.total }}</span>
+-      {% else %}<span class="badge gold">{{ l.done }}/{{ l.total }}</span>{% endif %}</li>
+-    {% endfor %}
+-  </ul>
++{% if totals and mode == 'class' %}
++<aside class="stack">
++  <div class="card">
++    <div class="card-head"><span class="card-title">{% if is_today %}Today{% else %}{{ day|date:"D j M" }}{% endif %} across school</span></div>
++    <div class="att-totals">
++      {% with d=day|date:'Y-m-d' %}
++      <a href="{% url 'attendance_history' %}?from={{ d }}&to={{ d }}&status=present"><strong>{{ totals.present }}</strong><span>Present</span></a>
++      <a href="{% url 'attendance_history' %}?from={{ d }}&to={{ d }}&status=absent" class="red"><strong>{{ totals.absent }}</strong><span>Absent</span></a>
++      <a href="{% url 'attendance_history' %}?from={{ d }}&to={{ d }}&status=late" class="gold"><strong>{{ totals.late }}</strong><span>Late</span></a>
++      <a href="{% url 'attendance_history' %}?from={{ d }}&to={{ d }}&status=excused" class="blue"><strong>{{ totals.excused }}</strong><span>Excused</span></a>
++      {% endwith %}
++    </div>
++    {% if levels %}
++    <ul class="list">
++      {% for l in levels %}
++      <li><span class="grow"><span class="title">{{ l.label }}</span></span>
++        {% if l.done == l.total %}<span class="badge green">{% icon 'check' 'i-sm' %} {{ l.done }}/{{ l.total }}</span>
++        {% else %}<span class="badge gold">{{ l.done }}/{{ l.total }}</span>{% endif %}</li>
++      {% endfor %}
++    </ul>
++    {% endif %}
++  </div>
++  {% if pending_count %}<a class="card att-pending" href="{% url 'attendance_corrections' %}">{% icon 'alert' %} <span><strong>{{ pending_count }} correction request{{ pending_count|pluralize }}</strong><br><span class="muted small">from teachers, waiting for you</span></span></a>{% endif %}
+ </aside>
+ {% endif %}
+ </div>
+diff --git a/ScAdmin3/templates/attendance_register.html b/ScAdmin3/templates/attendance_register.html
+index 349e537..ba4f37f 100644
+--- a/ScAdmin3/templates/attendance_register.html
++++ b/ScAdmin3/templates/attendance_register.html
+@@ -3,16 +3,19 @@
+ {% block title %}Attendance · {% if subject %}{{ subject.name }} · {% endif %}{{ klass }}{% endblock %}
+ {% block page_title %}{{ klass }}{% if subject %} · {{ subject.name }}{% else %} · Morning register{% endif %}{% endblock %}
+ {% block page_subtitle %}{{ day|date:"D j M Y" }}{% if period %} · {{ period.start_time|time:"H:i" }}–{{ period.end_time|time:"H:i" }}{% endif %} · {{ rows|length }} {% if klass.is_jhs %}student{% else %}pupil{% endif %}{{ rows|length|pluralize }}{% if already_marked %} · already taken, you're editing{% endif %}{% endblock %}
+-{% block top_actions %}<a href="{% url 'attendance_home' %}?mode={{ mode }}&date={{ date }}" class="btn btn-light">{% icon 'back' %} All {% if mode == 'subject' %}lessons{% else %}classes{% endif %}</a>{% endblock %}
++{% block top_actions %}<a href="{% url 'attendance_history' %}?kind={{ kind }}&{% if mode == 'subject' %}subject={{ subject.pk }}{% else %}class={{ klass.pk }}{% endif %}" class="btn btn-light">{% icon 'clock' %} History</a>
++<a href="{% url 'attendance_home' %}?mode={{ mode }}&date={{ date }}" class="btn btn-light">{% icon 'back' %} All {% if mode == 'subject' %}lessons{% else %}classes{% endif %}</a>{% endblock %}
+ {% block content %}
+ {% if mode == 'subject' %}
+-  {% if not can_edit %}<div class="alert info">You're viewing this lesson. Only {{ subject.teacher|default:"the subject teacher" }} can mark it.</div>{% endif %}
++  {% if covering %}<div class="alert info">You're marking this lesson for {{ subject.teacher|default:"the subject teacher" }}. Your name is saved on every entry.</div>{% endif %}
+   {% if morning_taken %}
+     {% if premarked %}<div class="alert warning">{% icon 'alert' 'i-sm' %} {{ premarked }} student{{ premarked|pluralize }} {{ premarked|pluralize:"was,were" }} absent at this morning's register, so {{ premarked|pluralize:"they're,they're" }} pre-marked. Change it if they've arrived.</div>{% endif %}
+     {% if skipped %}<div class="alert warning">{% icon 'alert' 'i-sm' %} {{ skipped }} student{{ skipped|pluralize }} {{ skipped|pluralize:"was,were" }} in school this morning but missed this lesson.</div>{% endif %}
+   {% else %}<div class="alert info">The morning register for {{ klass }} hasn't been taken yet for this day.</div>{% endif %}
+ {% endif %}
+-{% if future %}<div class="alert warning">That date is in the future. You can look, but saving is only allowed for today or earlier.</div>{% endif %}
++{% if future %}<div class="alert warning">That date is in the future. You can look, but saving is only allowed for today or earlier.</div>
++{% elif locked %}<div class="alert info">{% icon 'lock' 'i-sm' %} This day is closed for teachers. To fix an entry, open it with <strong>History</strong> and ask the school admin for a correction.</div>
++{% elif already_marked and can_edit %}<div class="alert info">Already taken. If you change anyone's status, add a reason at the bottom. The old entry is kept in its history.</div>{% endif %}
+ 
+ <div class="card flush">
+   <form method="get" class="toolbar">
+@@ -40,7 +43,8 @@
+         <tr class="{% if r.skipped %}row-flag{% endif %}">
+           <td><div class="person"><span class="avatar sm">{{ r.student.user.initials }}</span>
+             <span>{{ r.student.user.display_name }}<br><span class="faint small">{{ r.student.admission_number }}</span>
+-            {% if r.skipped %}<br><span class="badge gold">Missed lesson</span>{% endif %}</span></div></td>
++            {% if r.skipped %}<br><span class="badge gold">Missed lesson</span>{% endif %}
++            {% if r.rec %}<br><a class="trail" href="{% url 'attendance_entry' kind r.rec.pk %}" title="See who took and changed this entry">{% icon 'clock' 'i-sm' %} {{ r.rec.recorded_by.display_name|default:"Taken" }}{% if r.rec.recorded_at %} {{ r.rec.recorded_at|date:"H:i" }}{% endif %}{% if r.rec.n_changes %} · edited {{ r.rec.n_changes }}×{% endif %}</a>{% endif %}</span></div></td>
+           {% if mode == 'subject' %}
+           <td data-label="Morning">{% if r.morning %}<span class="badge {% if r.morning == 'present' %}green{% elif r.morning == 'absent' %}red{% elif r.morning == 'late' %}gold{% else %}blue{% endif %}">{{ r.morning|capfirst }}</span>{% else %}<span class="faint small">Not taken</span>{% endif %}</td>
+           {% else %}
+@@ -63,11 +67,17 @@
+     </table>
+     </fieldset>
+     {% if rows and can_edit and not future %}
++    {% if already_marked %}
++    <div class="att-reason">
++      <label for="reason">Reason for changes <span class="faint">(needed if you change a status)</span></label>
++      <input type="text" id="reason" name="reason" value="{{ reason }}" maxlength="200" class="form-control" placeholder="e.g. Arrived after the register was taken">
++    </div>
++    {% endif %}
+     <div class="sticky-bar att-bar">
+       {% if mode == 'class' %}
+       <label class="check-inline"><input type="checkbox" name="notify_parents" class="form-check-input" checked> Message parents about absences</label>
+       {% endif %}
+-      <button type="submit" class="btn btn-primary">{% icon 'check' %} {% if mode == 'subject' %}Save lesson attendance{% else %}Submit register{% endif %} ({{ rows|length }})</button>
++      <button type="submit" class="btn btn-primary">{% icon 'check' %} {% if already_marked %}Save changes{% elif mode == 'subject' %}Save lesson attendance ({{ rows|length }}){% else %}Submit register ({{ rows|length }}){% endif %}</button>
+     </div>
+     {% endif %}
+   </form>
+diff --git a/ScAdmin3/templates/auth/admin_confirm.html b/ScAdmin3/templates/auth/admin_confirm.html
+new file mode 100644
+index 0000000..40fde0b
+--- /dev/null
++++ b/ScAdmin3/templates/auth/admin_confirm.html
+@@ -0,0 +1,28 @@
++{% extends "auth_base.html" %}
++{% load scadmin %}
++{% block title %}Confirm it's you{% endblock %}
++{% block card %}
++<a href="{% url 'platform_home' %}" class="link small">{% icon 'back' 'i-sm' %} Back to the platform console</a>
++<div class="shield-badge mt">{% icon 'shield' 'i-lg' %}</div>
++<h1>Confirm it's you</h1>
++<p class="lead">{% if use_backup %}Enter one of your backup codes. Each code works once.{% else %}Django admin shows every school's raw data, so it asks for a fresh code from your authenticator app.{% endif %}</p>
++<form method="post">
++  {% csrf_token %}
++  <input type="hidden" name="next" value="{{ next }}">
++  <input type="hidden" name="mode" value="{% if use_backup %}backup{% else %}totp{% endif %}">
++  <div class="form-field">
++    <label for="code" class="sr-only">Code</label>
++    {% if use_backup %}
++      <input class="form-control code-input" id="code" name="code" placeholder="abcd-1234" autocomplete="one-time-code" required autofocus>
++    {% else %}
++      <input class="form-control code-input" id="code" name="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7"
++             placeholder="000000" autocomplete="one-time-code" required autofocus>
++    {% endif %}
++  </div>
++  <button class="btn btn-primary btn-block mt">Confirm</button>
++</form>
++<p class="mt small">
++  {% if use_backup %}<a class="link" href="?next={{ next|urlencode }}">Use my authenticator app instead</a>
++  {% else %}<a class="link" href="?backup=1&next={{ next|urlencode }}">Lost your phone? Use a backup code</a>{% endif %}
++</p>
++{% endblock %}
+diff --git a/ScAdmin3/templates/auth/login.html b/ScAdmin3/templates/auth/login.html
+index 0027434..6007b91 100644
+--- a/ScAdmin3/templates/auth/login.html
++++ b/ScAdmin3/templates/auth/login.html
+@@ -3,8 +3,9 @@
+ {% block title %}Sign in{% endblock %}
+ {% block card %}
+ {% if role_info %}
++<p class="step-label">Step 2 of 2</p>
+ <div class="role-head">
+-  <a href="{% url 'login' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="link small">{% icon 'back' 'i-sm' %} All account types</a>
++  <a href="{% url 'login' %}?was={{ role }}{% if next %}&next={{ next|urlencode }}{% endif %}" class="link small">{% icon 'back' 'i-sm' %} Change account type</a>
+   <span class="role-chip"><span class="role-icon sm">{% icon role_info.icon 'i-sm' %}</span>{{ role_info.label }}</span>
+ </div>
+ <h1>Welcome back</h1>
+diff --git a/ScAdmin3/templates/auth/role_select.html b/ScAdmin3/templates/auth/role_select.html
+index 6a67dc2..c0f2e16 100644
+--- a/ScAdmin3/templates/auth/role_select.html
++++ b/ScAdmin3/templates/auth/role_select.html
+@@ -2,19 +2,25 @@
+ {% load scadmin %}
+ {% block title %}Sign in{% endblock %}
+ {% block card %}
++<p class="step-label">Step 1 of 2</p>
+ <h1>Who's signing in?</h1>
+ <p class="lead">Choose your account type at {{ tenant.name }}.</p>
+-<nav class="role-list" aria-label="Account type">
+-  {% for r in roles %}
+-  <a class="role-card" href="{% url 'role_login' r.code %}{% if next %}?next={{ next|urlencode }}{% endif %}">
+-    <span class="role-icon">{% icon r.icon %}</span>
+-    <span class="role-text">
+-      <strong>{{ r.label }}</strong>
+-      <small>{{ r.blurb }}</small>
+-    </span>
+-    <span class="role-go">{% icon 'arrow' 'i-sm' %}</span>
+-  </a>
+-  {% endfor %}
+-</nav>
++<form method="get" action="{% url 'login' %}" data-role-form>
++  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
++  <fieldset class="plain">
++    <legend class="sr-only">Account type</legend>
++    <div class="role-list">
++      {% for r in roles %}
++      <label class="role-opt">
++        <input type="radio" name="role" value="{{ r.code }}" required {% if r.code == picked %}checked{% endif %}>
++        <span class="role-icon">{% icon r.icon %}</span>
++        <span class="role-text"><strong>{{ r.label }}</strong><small>{{ r.blurb }}</small></span>
++        <span class="role-tick" aria-hidden="true">{% icon 'tick' 'i-sm' %}</span>
++      </label>
++      {% endfor %}
++    </div>
++  </fieldset>
++  <button class="btn btn-primary btn-block role-continue" type="submit" data-role-continue>Continue {% icon 'arrow' 'i-sm' %}</button>
++</form>
+ <p class="auth-foot">{% icon 'lock' 'i-sm' %} Your account type is checked when you sign in. Choosing a different one doesn't change what you can see.</p>
+ {% endblock %}
+diff --git a/ScAdmin3/templates/auth_base.html b/ScAdmin3/templates/auth_base.html
+index 9d4c3f8..f27316f 100644
+--- a/ScAdmin3/templates/auth_base.html
++++ b/ScAdmin3/templates/auth_base.html
+@@ -3,9 +3,15 @@
+ {% block body %}
+ <div class="auth">
+   <section class="auth-art">
+-    <div class="brand">
+-      {% include "partials/crest.html" %}
+-      <span><span class="brand-name">ScAdmin</span><br><span class="brand-sub">{% if tenant %}{{ tenant.name }}{% else %}School management for Ghana{% endif %}</span></span>
++    <div class="auth-brand">
++      <div class="auth-wordmark"><span class="auth-mark" aria-hidden="true">S</span>ScAdmin</div>
++      {% if tenant %}
++      <div class="auth-school">
++        {% if tenant.logo %}<img class="auth-school-logo" src="{{ tenant.logo.url }}" alt="{{ tenant.name }} logo">
++        {% else %}<span class="auth-school-logo initial" aria-hidden="true">{{ tenant.name|first }}</span>{% endif %}
++        <span class="auth-school-name"><small>Your school</small>{{ tenant.name }}</span>
++      </div>
++      {% else %}<div class="auth-tag">School management for Ghana</div>{% endif %}
+     </div>
+     <h2 class="auth-claim">{% block claim %}{% if tenant %}{{ school.school_motto|default:"Every learner, accounted for." }}{% else %}Every learner, accounted for.{% endif %}{% endblock %}</h2>
+     <div class="auth-trust">
+diff --git a/ScAdmin3/templates/partials/att_status_fields.html b/ScAdmin3/templates/partials/att_status_fields.html
+new file mode 100644
+index 0000000..22becd9
+--- /dev/null
++++ b/ScAdmin3/templates/partials/att_status_fields.html
+@@ -0,0 +1,9 @@
++<fieldset class="form-field plain">
++  <legend class="label">Status</legend>
++  <div class="seg" role="radiogroup" aria-label="Status">
++    {% for value, label in statuses %}
++    <input type="radio" id="st-{{ value }}" name="status" value="{{ value }}" {% if value == rec.status %}checked{% endif %} required>
++    <label for="st-{{ value }}" class="{{ value }}"><span class="full">{{ label }}</span><span class="short">{{ label|first }}</span></label>
++    {% endfor %}
++  </div>
++</fieldset>
+diff --git a/ScAdmin3/templates/partials/icons.html b/ScAdmin3/templates/partials/icons.html
+index 2e07939..526b036 100644
+--- a/ScAdmin3/templates/partials/icons.html
++++ b/ScAdmin3/templates/partials/icons.html
+@@ -8,6 +8,7 @@
+   <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></symbol>
+   <symbol id="i-clip" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 13h6M9 17h4"/></symbol>
+   <symbol id="i-check" viewBox="0 0 24 24"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></symbol>
++  <symbol id="i-tick" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></symbol>
+   <symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M3 11v2a1 1 0 0 0 1 1h3l6 4V6L7 10H4a1 1 0 0 0-1 1z"/><path d="M17 9a4 4 0 0 1 0 6M7 14v4a2 2 0 0 0 4 0"/></symbol>
+diff --git a/ScAdmin3/templates/reports.html b/ScAdmin3/templates/reports.html
+index 034506b..6558c57 100644
+--- a/ScAdmin3/templates/reports.html
++++ b/ScAdmin3/templates/reports.html
+@@ -2,7 +2,7 @@
+ {% load scadmin %}
+ {% block title %}Reports{% endblock %}
+ {% block page_title %}Reports{% endblock %}
+-{% block page_subtitle %}Fee balances and attendance for every student{% endblock %}
++{% block page_subtitle %}Fee balances{% if show_attendance %} and attendance{% endif %} for every student{% endblock %}
+ {% block top_actions %}<a href="?filter={{ filter }}&export=csv" class="btn btn-light">{% icon 'download' %} Export CSV</a>{% endblock %}
+ {% block content %}
+ <div class="tabs mb">
+@@ -11,12 +11,12 @@
+ </div>
+ <div class="card flush">
+   <table class="table stack-sm">
+-    <thead><tr><th>Student</th><th>Class</th><th>Attendance</th><th class="right">Fees</th><th class="right">Paid</th><th class="right">Balance</th><th></th></tr></thead>
++    <thead><tr><th>Student</th><th>Class</th>{% if show_attendance %}<th>Attendance</th>{% endif %}<th class="right">Fees</th><th class="right">Paid</th><th class="right">Balance</th><th></th></tr></thead>
+     <tbody>{% for r in rows %}
+       <tr>
+         <td><div class="person"><span class="avatar sm">{{ r.student.user.initials }}</span>{{ r.student.user.display_name }}</div></td>
+         <td data-label="Class">{{ r.class }}</td>
+-        <td data-label="Attendance"><span class="badge {{ r.attendance|pct_class }}">{% if r.attendance is not None %}{{ r.attendance }}%{% else %}—{% endif %}</span></td>
++        {% if show_attendance %}<td data-label="Attendance"><span class="badge {{ r.attendance|pct_class }}">{% if r.attendance is not None %}{{ r.attendance }}%{% else %}—{% endif %}</span></td>{% endif %}
+         <td data-label="Fees" class="right nowrap">{{ r.total|money:currency_symbol }}</td>
+         <td data-label="Paid" class="right nowrap">{{ r.paid|money:currency_symbol }}</td>
+         <td data-label="Balance" class="right nowrap">{% if r.balance > 0 %}<strong style="color:var(--red)">{{ r.balance|money:currency_symbol }}</strong>{% else %}<span class="badge green">Paid</span>{% endif %}</td>
+diff --git a/ScAdmin3/templates/tenant/school_settings.html b/ScAdmin3/templates/tenant/school_settings.html
+index e022317..c55b534 100644
+--- a/ScAdmin3/templates/tenant/school_settings.html
++++ b/ScAdmin3/templates/tenant/school_settings.html
+@@ -65,9 +65,13 @@
+   <div class="card">
+     <div class="card-title">Preview</div>
+     <div class="brand-preview" style="background:{{ tenant.brand_color }}">
+-      {% include "partials/crest.html" %}
++      <span class="crest has-logo preview-crest">
++        <img data-logo-preview src="{% if tenant.logo %}{{ tenant.logo.url }}{% endif %}" alt="Logo preview" {% if not tenant.logo %}hidden{% endif %}>
++        {% if not tenant.logo %}<span data-logo-initial>{{ tenant.name|first }}</span>{% endif %}
++      </span>
+       <div><div class="brand-name">{{ tenant.name }}</div><div class="brand-sub">{{ school.school_motto|default:"Your motto here" }}</div></div>
+     </div>
++    <p class="small muted mt" data-logo-note aria-live="polite">{% if tenant.logo %}Your current logo.{% else %}No logo yet. Your school's first letter is shown instead.{% endif %}</p>
+     <p class="small muted mt">Your school's sign-in page: <a class="link" href="{{ school_url }}">{{ tenant.slug }}.{{ platform_domain }}</a>. The address can't be changed yourself; ask ScAdmin support if you need a new one.</p>
+   </div>
+ </section>
+diff --git a/ScAdmin3/urls.py b/ScAdmin3/urls.py
+index 95b030e..7226cbc 100755
+--- a/ScAdmin3/urls.py
++++ b/ScAdmin3/urls.py
+@@ -15,15 +15,18 @@ Including another URLconf
+     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
+ """
+ 
++from django.conf import settings
+ from django.contrib import admin
+ from django.urls import path, include
+ from django.views.generic import RedirectView
+ from core.views import media_file
+ 
+ urlpatterns = [
+-    # Django admin uses the app's own sign-in, so 2-step sign-in and lockout apply there too.
+-    path('admin/login/', RedirectView.as_view(url='/platform/sign-in/?next=/admin/', query_string=False)),
+-    path('admin/', admin.site.urls),
++    # Django admin: platform owner only, at the address in ADMIN_URL. It uses the app's own
++    # sign-in, so lockout and 2-step sign-in apply, and asks for a fresh code before opening.
++    path(f'{settings.ADMIN_URL}login/', RedirectView.as_view(url=f'/platform/sign-in/?next=/{settings.ADMIN_URL}',
++                                                             query_string=False)),
++    path(settings.ADMIN_URL, admin.site.urls),
+     # Uploaded files always go through a permission check, never served straight from disk.
+     path('media/<path:path>', media_file, name='media_file'),
+     path('', include('core.urls')),
+diff --git a/core/admin.py b/core/admin.py
+index f211e66..374a0e3 100644
+--- a/core/admin.py
++++ b/core/admin.py
+@@ -2,7 +2,7 @@ from django.contrib import admin
+ from django.contrib.auth.admin import UserAdmin
+ from .models import (
+     User, Teacher, Student, Class, Subject,
+-    Enrollment, Attendance, DailyAttendance, Grade,
++    Enrollment, Attendance, DailyAttendance, AttendanceChange, AttendanceCorrection, Grade,
+     FeeStructure, FeePayment, Timetable, AcademicSession,
+     Parent, Accountant, SchoolSettings, AuditLog, IdentityVerification,
+     Announcement, Assignment, Submission, Message, School, Plan,
+@@ -96,22 +96,42 @@ class EnrollmentAdmin(admin.ModelAdmin):
+ 
+ 
+ # ── Attendance ────────────────────────────────────────────
++# Read-only here: attendance is changed in the app, where every change keeps its history.
++class ReadOnlyAdmin(admin.ModelAdmin):
++    def has_add_permission(self, request, obj=None):
++        return False
++
++    def has_change_permission(self, request, obj=None):
++        return False
++
++    def has_delete_permission(self, request, obj=None):
++        return False
++
++
+ @admin.register(DailyAttendance)
+-class DailyAttendanceAdmin(admin.ModelAdmin):
+-    list_display  = ('student', 'class_name', 'date', 'status', 'note', 'marked_by')
++class DailyAttendanceAdmin(ReadOnlyAdmin):
++    list_display  = ('student', 'class_name', 'date', 'status', 'note', 'recorded_by', 'marked_by', 'marked_at')
+     search_fields = ('student__user__username', 'student__user__first_name', 'student__user__last_name')
+     list_filter   = ('status', 'date', 'class_name__level', 'class_name')
+-    list_editable = ('status',)
+ 
+ 
+ @admin.register(Attendance)
+-class AttendanceAdmin(admin.ModelAdmin):
+-    list_display  = ('student', 'subject', 'date', 'status', 'note')
++class AttendanceAdmin(ReadOnlyAdmin):
++    list_display  = ('student', 'subject', 'date', 'status', 'note', 'recorded_by', 'marked_by', 'marked_at')
+     search_fields = ('student__user__username',)
+     list_filter   = ('status', 'date', 'subject')
+ 
+-    # Makes it easy to change status directly from the list
+-    list_editable = ('status',)
++
++@admin.register(AttendanceChange)
++class AttendanceChangeAdmin(ReadOnlyAdmin):
++    list_display = ('kind', 'daily', 'lesson', 'old_status', 'new_status', 'reason', 'changed_by', 'changed_at')
++    list_filter  = ('kind', 'changed_at')
++
++
++@admin.register(AttendanceCorrection)
++class AttendanceCorrectionAdmin(ReadOnlyAdmin):
++    list_display = ('kind', 'daily', 'lesson', 'requested_status', 'state', 'requested_by', 'reviewed_by', 'requested_at')
++    list_filter  = ('state', 'kind')
+ 
+ 
+ # ── Grade ─────────────────────────────────────────────────
+diff --git a/core/admin_site.py b/core/admin_site.py
+index 3833107..8f5e423 100644
+--- a/core/admin_site.py
++++ b/core/admin_site.py
+@@ -1,7 +1,9 @@
+ """Django admin for the platform owner only.
+ 
+-It opens on the main address (scadmin.app/admin/) and shows every school's raw data.
+-School admins use the main app instead; /admin/ doesn't exist on a school's address.
++It opens on the main address at ADMIN_URL (scadmin.app/admin/ unless you change it) and
++shows every school's raw data. School accounts, school admins included, never get in; they
++use the main app instead. Before it opens, the platform owner must have 2-step sign-in turned
++on and have entered a code in the last ADMIN_CODE_MAX_AGE_HOURS hours.
+ """
+ from functools import wraps
+ 
+@@ -22,7 +24,10 @@ class PlatformAdminSite(admin.AdminSite):
+                 and getattr(user, 'is_platform_owner', False))
+ 
+     def login(self, request, extra_context=None):
++        from django.http import Http404
+         from django.shortcuts import redirect
++        if getattr(request, 'school', None) is not None:
++            raise Http404            # no Django admin on a school's address
+         return redirect(f"/platform/sign-in/?next={request.get_full_path()}")
+ 
+     def admin_view(self, view, cacheable=False):
+@@ -30,8 +35,19 @@ class PlatformAdminSite(admin.AdminSite):
+ 
+         @wraps(inner)
+         def wrapper(request, *args, **kwargs):
++            if getattr(request, 'school', None) is not None:
++                from django.http import Http404
++                raise Http404        # no Django admin on a school's address
+             if not self.has_permission(request):
+                 return inner(request, *args, **kwargs)
++            from django.shortcuts import redirect
++            from django.urls import reverse
++            from django.utils.http import urlencode
++            from .security import admin_code_is_fresh
++            if not request.user.two_factor_enabled:
++                return redirect(reverse('two_factor_setup'))
++            if not admin_code_is_fresh(request):
++                return redirect(reverse('admin_confirm') + '?' + urlencode({'next': request.get_full_path()}))
+             with unscoped():
+                 response = inner(request, *args, **kwargs)
+                 if hasattr(response, 'render') and not response.is_rendered:
+diff --git a/core/attendance_views.py b/core/attendance_views.py
+new file mode 100644
+index 0000000..859f360
+--- /dev/null
++++ b/core/attendance_views.py
+@@ -0,0 +1,239 @@
++"""Attendance oversight: one entry's history, correction requests, and attendance history/reports.
++
++Who can do what (the rules live in views.can_mark_register / can_mark_lesson / attendance_editable):
++  * School admin  – every class and lesson, any past day; corrects entries with a reason.
++  * Teacher       – their own classes (morning register) and subjects (lessons); today's entries
++                    only; asks the admin to correct earlier days.
++  * Accountant    – no attendance pages.
++  * Student/parent – their own / their linked children's records, on My attendance.
++"""
++import csv
++from datetime import timedelta
++
++from django.contrib import messages
++from django.core.exceptions import PermissionDenied
++from django.core.paginator import Paginator
++from django.db import transaction
++from django.db.models import Count, Q
++from django.http import Http404, HttpResponse
++from django.shortcuts import get_object_or_404, redirect, render
++from django.utils import timezone
++
++from .models import (ATTENDANCE_STATUS, Attendance, AttendanceChange, AttendanceCorrection, Class,
++                     DailyAttendance, Subject, Teacher)
++from .security import audit
++from .views import (apply_attendance_change, attendance_editable, can_mark_lesson, can_mark_register,
++                    parse_date, role_required, sort_classes)
++
++KINDS = {'register': DailyAttendance, 'lesson': Attendance}
++STATUS_LABELS = dict(ATTENDANCE_STATUS)
++
++
++def _entry(kind, pk):
++    if kind not in KINDS:
++        raise Http404
++    related = ('student__user', 'class_name', 'recorded_by', 'marked_by') if kind == 'register' else \
++              ('student__user', 'subject__class_name', 'subject__teacher__user', 'recorded_by', 'marked_by')
++    return get_object_or_404(KINDS[kind].objects.select_related(*related), pk=pk)
++
++
++def can_view_entry(user, kind, rec):
++    """Admins see every entry; teachers only their own class's registers and their own lessons."""
++    if kind == 'register':
++        return can_mark_register(user, rec.class_name)
++    return can_mark_lesson(user, rec.subject)
++
++
++def _entry_url(kind, rec):
++    if kind == 'register':
++        return f"/classes/{rec.class_name_id}/register/?date={rec.date}"
++    return f"/subjects/{rec.subject_id}/attendance/?date={rec.date}"
++
++
++@role_required('admin', 'teacher')
++def attendance_entry(request, kind, pk):
++    """One pupil's entry: who took it and when, every change since, and either a correction
++    form (admin, or a teacher on the same day) or a correction request (teacher, earlier days)."""
++    rec = _entry(kind, pk)
++    user = request.user
++    if not can_view_entry(user, kind, rec):
++        raise PermissionDenied
++    can_edit = attendance_editable(user, rec.date)
++    pending = rec.corrections.filter(state=AttendanceCorrection.PENDING)
++
++    if request.method == 'POST':
++        status = request.POST.get('status', '')
++        note = request.POST.get('note', rec.note).strip()[:120]
++        reason = request.POST.get('reason', '').strip()[:200]
++        action = request.POST.get('action')
++        if status not in STATUS_LABELS:
++            messages.error(request, 'Choose a status.')
++        elif not reason:
++            messages.error(request, 'Give a reason for the correction.')
++        elif action == 'correct' and can_edit:
++            with transaction.atomic():
++                changed = apply_attendance_change(rec, kind, status, note, reason, user)
++            if changed:
++                audit(request, 'Corrected attendance', f"{rec.student} · {rec.date} · {reason}", 'warning')
++                messages.success(request, 'Correction saved. The old entry is kept in the history below.')
++            else:
++                messages.info(request, 'That is already what the entry says, so nothing changed.')
++            return redirect(request.path)
++        elif action == 'request' and not can_edit:
++            if status == rec.status:
++                messages.error(request, 'Choose the status the entry should have instead.')
++            elif pending.filter(requested_by=user).exists():
++                messages.error(request, 'You already asked for a correction to this entry. The school admin will review it.')
++            else:
++                AttendanceCorrection.objects.create(
++                    kind=kind, daily=rec if kind == 'register' else None, lesson=rec if kind == 'lesson' else None,
++                    requested_status=status, reason=reason, requested_by=user)
++                audit(request, 'Asked for an attendance correction', f"{rec.student} · {rec.date} · {reason}")
++                messages.success(request, 'Correction request sent to the school admin.')
++                return redirect(request.path)
++        else:
++            raise PermissionDenied
++
++    return render(request, 'attendance_entry.html', {
++        'rec': rec, 'kind': kind, 'can_edit': can_edit, 'statuses': ATTENDANCE_STATUS,
++        'changes': rec.changes.select_related('changed_by'),
++        'requests': rec.corrections.select_related('requested_by', 'reviewed_by'),
++        'my_pending': pending.filter(requested_by=user).first(),
++        'back_url': _entry_url(kind, rec),
++    })
++
++
++@role_required('admin', 'teacher')
++def attendance_corrections(request):
++    """Admins review teachers' correction requests; teachers see the ones they sent."""
++    user = request.user
++    qs = AttendanceCorrection.objects.select_related(
++        'daily__student__user', 'daily__class_name', 'lesson__student__user', 'lesson__subject__class_name',
++        'requested_by', 'reviewed_by')
++    if user.role != 'admin':
++        qs = qs.filter(requested_by=user)
++
++    if request.method == 'POST':
++        if user.role != 'admin':
++            raise PermissionDenied
++        pk = request.POST.get('pk', '')
++        req = get_object_or_404(qs, pk=pk if pk.isdigit() else 0, state=AttendanceCorrection.PENDING)
++        note = request.POST.get('review_note', '').strip()[:200]
++        rec = req.record
++        with transaction.atomic():
++            if request.POST.get('action') == 'approve':
++                reason = f"Request from {req.requested_by.display_name if req.requested_by else 'a teacher'}: {req.reason}"
++                apply_attendance_change(rec, req.kind, req.requested_status, rec.note, reason[:200], user)
++                req.state = AttendanceCorrection.APPROVED
++                messages.success(request, f"Approved. {rec.student} is now {STATUS_LABELS[req.requested_status].lower()} "
++                                          f"on {rec.date:%d %b}.")
++            elif request.POST.get('action') == 'decline':
++                if not note:
++                    messages.error(request, 'Say why you are declining, so the teacher knows.')
++                    return redirect(request.path)
++                req.state = AttendanceCorrection.DECLINED
++                messages.success(request, 'Request declined.')
++            else:
++                raise PermissionDenied
++            req.reviewed_by, req.reviewed_at, req.review_note = user, timezone.now(), note
++            req.save()
++        audit(request, f"{req.get_state_display()} attendance correction", f"{rec.student} · {rec.date}")
++        return redirect(request.path)
++
++    pending = [r for r in qs.filter(state=AttendanceCorrection.PENDING)]
++    done = qs.exclude(state=AttendanceCorrection.PENDING)[:30]
++    return render(request, 'attendance_corrections.html', {'pending': pending, 'done': done})
++
++
++def _allowed_scope(user):
++    """The classes (morning register) and JHS subjects (lessons) this person may look at."""
++    classes = Class.objects.all()
++    subjects = Subject.objects.filter(class_name__level='jhs').select_related('class_name')
++    if user.role == 'teacher':
++        teacher = Teacher.objects.filter(user=user).first()
++        classes = classes.filter(class_teacher=teacher) if teacher else classes.none()
++        subjects = subjects.filter(teacher=teacher) if teacher else subjects.none()
++    return classes, subjects
++
++
++@role_required('admin', 'teacher')
++def attendance_history(request):
++    """Attendance over a range of days, by class or by lesson, with a per-class summary for the
++    whole school (admin) and a CSV download."""
++    user = request.user
++    classes, subjects = _allowed_scope(user)
++    kind = 'lesson' if request.GET.get('kind') == 'lesson' else 'register'
++    today = timezone.localdate()
++    end = min(parse_date(request.GET.get('to')), today) if request.GET.get('to') else today
++    start = parse_date(request.GET.get('from')) if request.GET.get('from') else end - timedelta(days=6)
++    if start > end:
++        start, end = end, start
++    status = request.GET.get('status', '')
++    status = status if status in STATUS_LABELS else ''
++
++    if kind == 'register':
++        qs = DailyAttendance.objects.filter(class_name__in=classes).select_related(
++            'student__user', 'class_name', 'recorded_by', 'marked_by')
++        picked = request.GET.get('class', '')
++        if picked:
++            if not classes.filter(pk=picked if picked.isdigit() else 0).exists():
++                raise PermissionDenied
++            qs = qs.filter(class_name_id=picked)
++    else:
++        qs = Attendance.objects.filter(subject__in=subjects).select_related(
++            'student__user', 'subject__class_name', 'recorded_by', 'marked_by')
++        picked = request.GET.get('subject', '')
++        if picked:
++            if not subjects.filter(pk=picked if picked.isdigit() else 0).exists():
++                raise PermissionDenied
++            qs = qs.filter(subject_id=picked)
++    qs = qs.filter(date__range=(start, end))
++    totals = {k: 0 for k in STATUS_LABELS}
++    for row in qs.values('status').annotate(n=Count('pk')):
++        totals[row['status']] = row['n']
++    all_count = sum(totals.values())
++    if status:
++        qs = qs.filter(status=status)
++    qs = qs.annotate(n_changes=Count('changes')).order_by('-date', 'student__user__last_name', 'student__user__first_name')
++
++    if request.GET.get('export') == 'csv':
++        response = HttpResponse(content_type='text/csv')
++        response['Content-Disposition'] = f'attachment; filename="attendance-{kind}-{start}-to-{end}.csv"'
++        w = csv.writer(response)
++        w.writerow(['Date', 'Student', 'Admission No.', 'Class' if kind == 'register' else 'Subject', 'Status',
++                    'Note', 'Recorded by', 'Recorded at', 'Last edited by', 'Last edited at', 'Correction reason'])
++        for a in qs:
++            w.writerow([a.date, a.student.user.display_name, a.student.admission_number,
++                        a.class_name if kind == 'register' else f"{a.subject} ({a.subject.class_name})",
++                        a.get_status_display(), a.note,
++                        a.recorded_by.display_name if a.recorded_by else '',
++                        timezone.localtime(a.recorded_at).strftime('%Y-%m-%d %H:%M') if a.recorded_at else '',
++                        a.marked_by.display_name if a.marked_by else '',
++                        timezone.localtime(a.marked_at).strftime('%Y-%m-%d %H:%M') if a.marked_at else '',
++                        a.correction_reason])
++        audit(request, 'Downloaded attendance', f"{kind} · {start} to {end}")
++        return response
++
++    # Per-class summary (morning register only): the class-level and whole-school report.
++    summary = []
++    if kind == 'register' and not request.GET.get('class'):
++        stats = {r['class_name_id']: r for r in DailyAttendance.objects.filter(
++            class_name__in=classes, date__range=(start, end)).values('class_name_id').annotate(
++            n=Count('pk'), present=Count('pk', filter=Q(status='present')), late=Count('pk', filter=Q(status='late')),
++            absent=Count('pk', filter=Q(status='absent')), excused=Count('pk', filter=Q(status='excused')),
++            days=Count('date', distinct=True))}
++        for c in sort_classes(classes):
++            st = stats.get(c.pk)
++            if st:
++                st['pct'] = round((st['present'] + st['late']) * 100 / st['n']) if st['n'] else None
++            summary.append({'klass': c, 'st': st})
++
++    params = request.GET.copy()
++    params.pop('page', None)
++    params.pop('export', None)
++    return render(request, 'attendance_history.html', {
++        'kind': kind, 'page': Paginator(qs, 50).get_page(request.GET.get('page')),
++        'classes': sort_classes(classes), 'subjects': sorted(subjects, key=lambda s: (s.class_name.sort_key, s.name)),
++        'picked': picked, 'start': start, 'end': end, 'status': status, 'statuses': ATTENDANCE_STATUS,
++        'totals': totals, 'all_count': all_count, 'summary': summary, 'query': params.urlencode(),
++    })
+diff --git a/core/auth_views.py b/core/auth_views.py
+index 0f5674d..35e93ec 100644
+--- a/core/auth_views.py
++++ b/core/auth_views.py
+@@ -6,7 +6,8 @@ from django.db.models import Q
+ from django.http import Http404
+ from django.shortcuts import redirect, render
+ from django.utils import timezone
+-from django.utils.http import url_has_allowed_host_and_scheme
++from django.urls import reverse
++from django.utils.http import url_has_allowed_host_and_scheme, urlencode
+ from django.views.decorators.http import require_POST
+ 
+ from .models import User
+@@ -40,19 +41,19 @@ def home(request):
+ # account (User.role) is what decides what they can open.
+ SIGN_IN_ROLES = {
+     'student':    {'label': 'Student', 'icon': 'book',
+-                   'blurb': 'See your timetable, homework, results and fees.',
++                   'blurb': 'Timetable, homework, results and fees',
+                    'field': 'Admission number or username', 'example': 'e.g. SCA-0142'},
+     'teacher':    {'label': 'Teacher', 'icon': 'teacher',
+-                   'blurb': 'Take registers, enter grades and set homework.',
++                   'blurb': 'Registers, grades and homework',
+                    'field': 'Staff ID, username or email', 'example': 'e.g. kofi.mensah'},
+     'admin':      {'label': 'School Administrator', 'icon': 'shield',
+-                   'blurb': 'Run the school: people, classes, fees and settings.',
++                   'blurb': 'People, classes, fees and settings',
+                    'field': 'Username or email', 'example': 'e.g. headteacher'},
+     'accountant': {'label': 'Accountant', 'icon': 'wallet',
+-                   'blurb': 'Record fee payments, print receipts and track balances.',
++                   'blurb': 'Fee payments, receipts and balances',
+                    'field': 'Staff ID, username or email', 'example': 'e.g. bursar'},
+     'parent':     {'label': 'Parent', 'icon': 'family',
+-                   'blurb': "Follow your child's attendance, results and fees.",
++                   'blurb': "Your child's attendance, results and fees",
+                    'field': 'Username or email', 'example': 'e.g. adjoa.owusu'},
+ }
+ 
+@@ -75,8 +76,10 @@ def find_user(identifier, role=None):
+     return matches.first()
+ 
+ 
+-def finish_login(request, user, remember=False):
++def finish_login(request, user, remember=False, code_checked=False):
+     login(request, user, backend='core.backends.SchoolBackend')
++    if code_checked:
++        sec.mark_code_checked(request)
+     request.session.pop(sec.PENDING_KEY, None)
+     sec.clear_failed_logins(user)
+     sec.audit(request, 'Signed in', user.username)
+@@ -102,9 +105,17 @@ def user_login(request):
+     if school is None:
+         return _sign_in(request, role=None)
+     nxt = request.GET.get('next') or ''
++    nxt = nxt if _safe_next(request, nxt) else ''
++    picked = request.GET.get('role')
++    if picked is not None:
++        # Step 1 → step 2: "Continue" sends the chosen account type here.
++        if picked in SIGN_IN_ROLES:
++            url = reverse('role_login', args=[picked])
++            return redirect(f"{url}?{urlencode({'next': nxt})}" if nxt else url)
++        messages.error(request, 'Choose your account type to continue.')
+     return render(request, 'auth/role_select.html', {
+         'roles': [dict(info, code=code) for code, info in SIGN_IN_ROLES.items()],
+-        'next': nxt if _safe_next(request, nxt) else '',
++        'next': nxt, 'picked': request.GET.get('was', ''),
+     })
+ 
+ 
+@@ -183,7 +194,7 @@ def two_factor_verify(request):
+             if use_backup:
+                 sec.audit(request, 'Used a backup code', user.username, 'warning', actor=user)
+             remember = request.session.pop('pre_2fa_remember', False) or bool(request.POST.get('remember'))
+-            return finish_login(request, user, remember=remember)
++            return finish_login(request, user, remember=remember, code_checked=True)
+         if sec.register_failed_login(request, user):
+             request.session.pop(sec.PENDING_KEY, None)
+             messages.error(request, "Too many wrong codes. The account is now locked for a while.")
+@@ -205,6 +216,7 @@ def two_factor_setup(request):
+             user.save(update_fields=['totp_secret', 'two_factor_enabled'])
+             request.session.pop('new_totp_secret', None)
+             codes = sec.make_backup_codes(user)
++            sec.mark_code_checked(request)
+             sec.audit(request, 'Turned on 2-step sign-in', user.username)
+             return render(request, 'auth/backup_codes.html', {'codes': codes, 'first_time': True})
+         messages.error(request, "That code didn't match. Scan the QR code again and enter the newest code.")
+@@ -245,6 +257,35 @@ def backup_codes_regenerate(request):
+     return render(request, 'auth/backup_codes.html', {'codes': codes, 'first_time': False})
+ 
+ 
++@login_required
++def admin_confirm(request):
++    """Ask the platform owner for a fresh 2-step code before Django admin opens, even when
++    this device is remembered. School accounts never see this page."""
++    user = request.user
++    if getattr(request, 'school', None) is not None or not user.is_platform_owner:
++        raise Http404
++    if not user.two_factor_enabled:
++        return redirect('two_factor_setup')
++    from django.conf import settings
++    nxt = request.GET.get('next') or request.POST.get('next') or ''
++    if not _safe_next(request, nxt):
++        nxt = f'/{settings.ADMIN_URL}'
++    use_backup = request.GET.get('backup') == '1' or request.POST.get('mode') == 'backup'
++    if request.method == 'POST':
++        code = request.POST.get('code', '')
++        ok = sec.use_backup_code(user, code) if use_backup else sec.verify_totp(user.totp_secret, code)
++        if ok:
++            sec.mark_code_checked(request)
++            sec.audit(request, 'Confirmed code for Django admin', user.username, 'warning')
++            return redirect(nxt)
++        if sec.register_failed_login(request, user):
++            logout(request)
++            messages.error(request, 'Too many wrong codes. The account is now locked for a while.')
++            return redirect('platform_login')
++        messages.error(request, "That code didn't work. Check the time on your phone and try again.")
++    return render(request, 'auth/admin_confirm.html', {'use_backup': use_backup, 'next': nxt})
++
++
+ @require_POST
+ def user_logout(request):
+     if request.user.is_authenticated:
+diff --git a/core/forms.py b/core/forms.py
+index c0bf47d..d9a0da9 100644
+--- a/core/forms.py
++++ b/core/forms.py
+@@ -464,19 +464,62 @@ class SchoolAccountForm(forms.ModelForm):
+                    'notes': forms.Textarea(attrs={'rows': 3})}
+ 
+ 
+-class BrandingForm(forms.ModelForm):
++LOGO_FORMATS = {'PNG': 'png', 'JPEG': 'jpg', 'WEBP': 'webp'}     # what Pillow calls them → file ending
++LOGO_MAX_BYTES = 2 * 1024 * 1024
++LOGO_MIN_SIDE, LOGO_MAX_SIDE = 32, 4000
++
++
++class BrandingForm(StyledFormMixin, forms.ModelForm):
+     """What a school admin can change about their own school."""
+     school_motto = forms.CharField(max_length=200, required=False, label='Motto')
+ 
++    def __init__(self, *args, **kwargs):
++        super().__init__(*args, **kwargs)
++        self.fields['logo'].widget.attrs.setdefault('class', 'form-file')
++        self.fields['brand_color'].widget.attrs.setdefault('class', 'form-control form-color')
++        self._style()
++
+     class Meta:
+         model = School
+         fields = ['name', 'logo', 'brand_color', 'phone', 'email']
+         labels = {'name': 'School name', 'brand_color': 'Brand colour'}
+-        widgets = {'brand_color': forms.TextInput(attrs={'type': 'color'})}
+-        help_texts = {'logo': 'PNG or JPG, up to 2 MB. Shown on the sign-in page, sidebar and receipts.'}
++        widgets = {
++            'brand_color': forms.TextInput(attrs={'type': 'color'}),
++            # Plain file box: removing the logo is its own button, so it's logged.
++            'logo': forms.FileInput(attrs={'accept': 'image/png,image/jpeg,image/webp', 'data-logo-input': ''}),
++        }
++        help_texts = {'logo': 'PNG, JPG or WebP, up to 2 MB and at least 32 × 32 pixels. '
++                              'Shown on the sign-in page, sidebar and receipts.'}
+ 
+     def clean_logo(self):
++        """Check the picture itself, not just its name: real PNG/JPG/WebP, small enough,
++        sensible size. The file is saved under a new random name."""
++        import secrets
++        from django.core.files.uploadedfile import UploadedFile
++        from PIL import Image, UnidentifiedImageError
++
+         logo = self.cleaned_data.get('logo')
+-        if logo and hasattr(logo, 'size') and logo.size > 2 * 1024 * 1024:
++        if not logo or not isinstance(logo, UploadedFile):
++            return logo                          # nothing new uploaded
++        if logo.size > LOGO_MAX_BYTES:
+             raise forms.ValidationError('The logo must be 2 MB or smaller.')
++        ext = logo.name.rsplit('.', 1)[-1].lower() if '.' in logo.name else ''
++        if ext not in ('png', 'jpg', 'jpeg', 'webp'):
++            raise forms.ValidationError('Upload a PNG, JPG or WebP picture.')
++        try:
++            logo.seek(0)
++            img = Image.open(logo)
++            fmt, (w, h) = img.format, img.size
++            img.verify()                          # catches broken or disguised files
++        except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
++            raise forms.ValidationError("That file isn't a picture we can read. Upload a PNG, JPG or WebP.")
++        finally:
++            logo.seek(0)
++        if fmt not in LOGO_FORMATS:
++            raise forms.ValidationError('Upload a PNG, JPG or WebP picture.')
++        if min(w, h) < LOGO_MIN_SIDE:
++            raise forms.ValidationError(f'The logo is too small ({w} × {h}). Use one at least 32 × 32 pixels.')
++        if max(w, h) > LOGO_MAX_SIDE:
++            raise forms.ValidationError(f'The logo is too large ({w} × {h}). Use one under 4000 pixels wide.')
++        logo.name = f'logo-{secrets.token_hex(6)}.{LOGO_FORMATS[fmt]}'
+         return logo
+diff --git a/core/management/commands/seed.py b/core/management/commands/seed.py
+index 1fddcd4..131b7cb 100644
+--- a/core/management/commands/seed.py
++++ b/core/management/commands/seed.py
+@@ -170,8 +170,10 @@ class Command(BaseCommand):
+                 for back in range(1, 10):
+                     day = today - datetime.timedelta(days=back)
+                     if day.weekday() < 5:
++                        taker = c.class_teacher.user if c.class_teacher else admin
++                        taken_at = timezone.make_aware(datetime.datetime.combine(day, datetime.time(7, 45)))
+                         DailyAttendance.objects.get_or_create(student=e.student, date=day, defaults={
+-                            'class_name': c, 'marked_by': c.class_teacher.user if c.class_teacher else admin,
++                            'class_name': c, 'marked_by': taker, 'recorded_by': taker, 'recorded_at': taken_at,
+                             'status': random.choices(['present', 'absent', 'late', 'excused'], [16, 1, 2, 1])[0]})
+ 
+         # Two parent accounts: one verified, one not (Ghana Card is optional for parents)
+diff --git a/core/migrations/0008_attendance_audit_trail.py b/core/migrations/0008_attendance_audit_trail.py
+new file mode 100644
+index 0000000..ce71106
+--- /dev/null
++++ b/core/migrations/0008_attendance_audit_trail.py
+@@ -0,0 +1,124 @@
++# Generated by Django 5.2.20 on 2026-12-21 09:20
++
++import django.db.models.deletion
++from django.conf import settings
++from django.db import migrations, models
++
++
++def backfill_recorded(apps, schema_editor):
++    """Entries taken before this update: whoever last saved them is the best record of who took them."""
++    for name in ('DailyAttendance', 'Attendance'):
++        model = apps.get_model('core', name)
++        model._base_manager.filter(recorded_by__isnull=True).update(recorded_by=models.F('marked_by'))
++    Daily = apps.get_model('core', 'DailyAttendance')
++    Daily._base_manager.filter(recorded_at__isnull=True).update(recorded_at=models.F('marked_at'))
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ('core', '0007_saas_school_required'),
++    ]
++
++    operations = [
++        migrations.AddField(
++            model_name='attendance',
++            name='correction_reason',
++            field=models.CharField(blank=True, max_length=200),
++        ),
++        migrations.AddField(
++            model_name='attendance',
++            name='marked_at',
++            field=models.DateTimeField(auto_now=True, verbose_name='last edited at'),
++        ),
++        migrations.AddField(
++            model_name='attendance',
++            name='recorded_at',
++            field=models.DateTimeField(blank=True, null=True),
++        ),
++        migrations.AddField(
++            model_name='attendance',
++            name='recorded_by',
++            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='lessons_recorded', to=settings.AUTH_USER_MODEL),
++        ),
++        migrations.AddField(
++            model_name='dailyattendance',
++            name='correction_reason',
++            field=models.CharField(blank=True, max_length=200),
++        ),
++        migrations.AddField(
++            model_name='dailyattendance',
++            name='recorded_at',
++            field=models.DateTimeField(blank=True, null=True),
++        ),
++        migrations.AddField(
++            model_name='dailyattendance',
++            name='recorded_by',
++            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='registers_recorded', to=settings.AUTH_USER_MODEL),
++        ),
++        migrations.AlterField(
++            model_name='attendance',
++            name='marked_by',
++            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='lessons_marked', to=settings.AUTH_USER_MODEL, verbose_name='last edited by'),
++        ),
++        migrations.AlterField(
++            model_name='dailyattendance',
++            name='marked_at',
++            field=models.DateTimeField(auto_now=True, verbose_name='last edited at'),
++        ),
++        migrations.AlterField(
++            model_name='dailyattendance',
++            name='marked_by',
++            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='registers_marked', to=settings.AUTH_USER_MODEL, verbose_name='last edited by'),
++        ),
++        migrations.CreateModel(
++            name='AttendanceChange',
++            fields=[
++                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
++                ('kind', models.CharField(choices=[('register', 'Morning register'), ('lesson', 'Lesson')], max_length=10)),
++                ('old_status', models.CharField(choices=[('present', 'Present'), ('absent', 'Absent'), ('late', 'Late'), ('excused', 'Excused')], max_length=10)),
++                ('new_status', models.CharField(choices=[('present', 'Present'), ('absent', 'Absent'), ('late', 'Late'), ('excused', 'Excused')], max_length=10)),
++                ('old_note', models.CharField(blank=True, max_length=120)),
++                ('new_note', models.CharField(blank=True, max_length=120)),
++                ('reason', models.CharField(blank=True, max_length=200)),
++                ('changed_at', models.DateTimeField(auto_now_add=True)),
++                ('changed_by', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='attendance_changes', to=settings.AUTH_USER_MODEL)),
++                ('daily', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='changes', to='core.dailyattendance')),
++                ('lesson', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='changes', to='core.attendance')),
++                ('school', models.ForeignKey(editable=False, on_delete=django.db.models.deletion.CASCADE, related_name='+', to='core.school')),
++            ],
++            options={
++                'ordering': ['-changed_at', '-pk'],
++            },
++        ),
++        migrations.CreateModel(
++            name='AttendanceCorrection',
++            fields=[
++                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
++                ('kind', models.CharField(choices=[('register', 'Morning register'), ('lesson', 'Lesson')], max_length=10)),
++                ('requested_status', models.CharField(choices=[('present', 'Present'), ('absent', 'Absent'), ('late', 'Late'), ('excused', 'Excused')], max_length=10)),
++                ('reason', models.CharField(max_length=200)),
++                ('requested_at', models.DateTimeField(auto_now_add=True)),
++                ('state', models.CharField(choices=[('pending', 'Waiting'), ('approved', 'Approved'), ('declined', 'Declined')], default='pending', max_length=10)),
++                ('reviewed_at', models.DateTimeField(blank=True, null=True)),
++                ('review_note', models.CharField(blank=True, max_length=200)),
++                ('daily', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='corrections', to='core.dailyattendance')),
++                ('lesson', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='corrections', to='core.attendance')),
++                ('requested_by', models.ForeignKey(null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='attendance_requests', to=settings.AUTH_USER_MODEL)),
++                ('reviewed_by', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='attendance_reviews', to=settings.AUTH_USER_MODEL)),
++                ('school', models.ForeignKey(editable=False, on_delete=django.db.models.deletion.CASCADE, related_name='+', to='core.school')),
++            ],
++            options={
++                'ordering': ['-requested_at', '-pk'],
++            },
++        ),
++        migrations.AddConstraint(
++            model_name='attendancechange',
++            constraint=models.CheckConstraint(condition=models.Q(models.Q(('daily__isnull', False), ('kind', 'register'), ('lesson__isnull', True)), models.Q(('daily__isnull', True), ('kind', 'lesson'), ('lesson__isnull', False)), _connector='OR'), name='attchange_one_entry'),
++        ),
++        migrations.AddConstraint(
++            model_name='attendancecorrection',
++            constraint=models.CheckConstraint(condition=models.Q(models.Q(('daily__isnull', False), ('kind', 'register'), ('lesson__isnull', True)), models.Q(('daily__isnull', True), ('kind', 'lesson'), ('lesson__isnull', False)), _connector='OR'), name='attcorrection_one_entry'),
++        ),
++        migrations.RunPython(backfill_recorded, migrations.RunPython.noop),
++    ]
+diff --git a/core/models.py b/core/models.py
+index c29c44b..8e48dc5 100644
+--- a/core/models.py
++++ b/core/models.py
+@@ -518,9 +518,14 @@ class DailyAttendance(TenantModel):
+     date       = models.DateField()
+     status     = models.CharField(max_length=10, choices=STATUS, default='present')
+     note       = models.CharField(max_length=120, blank=True)
++    # Who took it first, and who changed it last. Every change is also kept in AttendanceChange.
++    recorded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
++                                    related_name='registers_recorded')
++    recorded_at = models.DateTimeField(null=True, blank=True)
+     marked_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+-                                   related_name='registers_marked')
+-    marked_at  = models.DateTimeField(auto_now=True)
++                                   related_name='registers_marked', verbose_name='last edited by')
++    marked_at  = models.DateTimeField(auto_now=True, verbose_name='last edited at')
++    correction_reason = models.CharField(max_length=200, blank=True)
+ 
+     class Meta:
+         unique_together = ('student', 'date')
+@@ -540,8 +545,13 @@ class Attendance(TenantModel):
+     date      = models.DateField()
+     status    = models.CharField(max_length=10, choices=STATUS, default='present')
+     note      = models.CharField(max_length=120, blank=True)
++    recorded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
++                                    related_name='lessons_recorded')
++    recorded_at = models.DateTimeField(null=True, blank=True)
+     marked_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+-                                  related_name='lessons_marked')
++                                  related_name='lessons_marked', verbose_name='last edited by')
++    marked_at = models.DateTimeField(auto_now=True, verbose_name='last edited at')
++    correction_reason = models.CharField(max_length=200, blank=True)
+ 
+     class Meta:
+         unique_together = ('student', 'subject', 'date')
+@@ -552,6 +562,60 @@ class Attendance(TenantModel):
+         return f"{self.student} | {self.subject} | {self.date} — {self.status}"
+ 
+ 
++class AttendanceChange(TenantModel):
++    """One change to a saved attendance entry: what it was, what it became, who changed it,
++    when and why. Rows are only ever added, never edited, so history can't be quietly rewritten."""
++    KINDS = (('register', 'Morning register'), ('lesson', 'Lesson'))
++    kind       = models.CharField(max_length=10, choices=KINDS)
++    daily      = models.ForeignKey(DailyAttendance, on_delete=models.CASCADE, null=True, blank=True, related_name='changes')
++    lesson     = models.ForeignKey(Attendance, on_delete=models.CASCADE, null=True, blank=True, related_name='changes')
++    old_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
++    new_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
++    old_note   = models.CharField(max_length=120, blank=True)
++    new_note   = models.CharField(max_length=120, blank=True)
++    reason     = models.CharField(max_length=200, blank=True)
++    changed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='attendance_changes')
++    changed_at = models.DateTimeField(auto_now_add=True)
++
++    class Meta:
++        ordering = ['-changed_at', '-pk']
++        constraints = [models.CheckConstraint(
++            name='attchange_one_entry',
++            condition=(models.Q(kind='register', daily__isnull=False, lesson__isnull=True)
++                       | models.Q(kind='lesson', lesson__isnull=False, daily__isnull=True)))]
++
++    def __str__(self):
++        return f"{self.get_old_status_display()} → {self.get_new_status_display()} ({self.changed_at:%d %b %Y})"
++
++
++class AttendanceCorrection(TenantModel):
++    """A teacher asking the school admin to correct an entry they can no longer edit."""
++    PENDING, APPROVED, DECLINED = 'pending', 'approved', 'declined'
++    STATES = ((PENDING, 'Waiting'), (APPROVED, 'Approved'), (DECLINED, 'Declined'))
++    kind             = models.CharField(max_length=10, choices=AttendanceChange.KINDS)
++    daily            = models.ForeignKey(DailyAttendance, on_delete=models.CASCADE, null=True, blank=True, related_name='corrections')
++    lesson           = models.ForeignKey(Attendance, on_delete=models.CASCADE, null=True, blank=True, related_name='corrections')
++    requested_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
++    reason           = models.CharField(max_length=200)
++    requested_by     = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='attendance_requests')
++    requested_at     = models.DateTimeField(auto_now_add=True)
++    state            = models.CharField(max_length=10, choices=STATES, default=PENDING)
++    reviewed_by      = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='attendance_reviews')
++    reviewed_at      = models.DateTimeField(null=True, blank=True)
++    review_note      = models.CharField(max_length=200, blank=True)
++
++    class Meta:
++        ordering = ['-requested_at', '-pk']
++        constraints = [models.CheckConstraint(
++            name='attcorrection_one_entry',
++            condition=(models.Q(kind='register', daily__isnull=False, lesson__isnull=True)
++                       | models.Q(kind='lesson', lesson__isnull=False, daily__isnull=True)))]
++
++    @property
++    def record(self):
++        return self.daily if self.kind == 'register' else self.lesson
++
++
+ # ── Grade ─────────────────────────────────────────────────
+ class Grade(TenantModel):
+     TERMS = (
+diff --git a/core/school_views.py b/core/school_views.py
+index 046f804..61c4ba8 100644
+--- a/core/school_views.py
++++ b/core/school_views.py
+@@ -23,9 +23,13 @@ def school_settings(request):
+             if school.is_read_only:
+                 messages.error(request, "Branding can't be changed while the school is read-only.")
+                 return redirect(f'{request.path}?tab=branding')
++            old_logo = school.logo.name
+             form = BrandingForm(request.POST, request.FILES, instance=school)
+             if form.is_valid():
+                 form.save()
++                if 'logo' in request.FILES and old_logo and old_logo != school.logo.name:
++                    school.logo.storage.delete(old_logo)        # don't keep the replaced file
++                    audit(request, 'Replaced school logo')
+                 cfg.school_name = school.name
+                 cfg.school_motto = form.cleaned_data.get('school_motto', '')
+                 cfg.save()
+@@ -34,8 +38,12 @@ def school_settings(request):
+                 return redirect(f'{request.path}?tab=branding')
+             tab = 'branding'
+         elif action == 'remove_logo':
+-            school.logo.delete(save=True)
+-            messages.success(request, 'Logo removed.')
++            if school.is_read_only:
++                messages.error(request, "Branding can't be changed while the school is read-only.")
++            elif school.logo:
++                school.logo.delete(save=True)
++                audit(request, 'Removed school logo')
++                messages.success(request, 'Logo removed.')
+             return redirect(f'{request.path}?tab=branding')
+         elif action == 'change_plan':
+             plan = Plan.objects.filter(pk=request.POST.get('plan'), is_public=True).first()
+diff --git a/core/security.py b/core/security.py
+index 751b642..2e09e64 100644
+--- a/core/security.py
++++ b/core/security.py
+@@ -128,6 +128,21 @@ def is_trusted_device(request, user):
+     return data.get('u') == user.pk and data.get('s') == user.totp_secret[-6:]
+ 
+ 
++# ── Fresh code for Django admin ───────────────────────────
++CODE_CHECKED_KEY = '2fa_checked_at'
++
++
++def mark_code_checked(request):
++    """Remember that this session just entered a 2-step code (not a remembered device)."""
++    request.session[CODE_CHECKED_KEY] = int(timezone.now().timestamp())
++
++
++def admin_code_is_fresh(request):
++    checked = request.session.get(CODE_CHECKED_KEY)
++    max_age = settings.ADMIN_CODE_MAX_AGE_HOURS * 3600
++    return bool(checked) and 0 <= timezone.now().timestamp() - checked <= max_age
++
++
+ # ── Ghana Card requirement ────────────────────────────────
+ def id_verification_required(user):
+     if user.is_superuser:
+diff --git a/core/test_admin_branding.py b/core/test_admin_branding.py
+new file mode 100644
+index 0000000..3bb5b80
+--- /dev/null
++++ b/core/test_admin_branding.py
+@@ -0,0 +1,191 @@
++"""School logos (checked uploads, preview, no cross-school mix-ups) and the Django admin code gate."""
++import io
++import os
++
++import pyotp
++from django.conf import settings
++from django.core.files.uploadedfile import SimpleUploadedFile
++from django.urls import reverse
++from django.utils import timezone
++
++from .models import AuditLog, DailyAttendance, School, User
++from .security import CODE_CHECKED_KEY
++from .tenancy import unscoped, use_school
++from .test_tenancy import TwoSchoolsBase
++from .tests import PW, TMP_MEDIA
++
++ADMIN = f'/{settings.ADMIN_URL}'
++
++
++def picture(name='crest.png', fmt='PNG', size=(120, 120)):
++    from PIL import Image
++    buf = io.BytesIO()
++    Image.new('RGB', size, (30, 27, 75)).save(buf, fmt)
++    return SimpleUploadedFile(name, buf.getvalue(), content_type=f'image/{fmt.lower()}')
++
++
++class LogoUploadTests(TwoSchoolsBase):
++    def save_logo(self, f, **extra):
++        data = {'action': 'branding', 'name': 'Test School', 'brand_color': '#1E1B4B', 'phone': '', 'email': '',
++                'school_motto': '', 'logo': f}
++        data.update(extra)
++        return self.client.post(reverse('school_settings'), data)
++
++    def test_real_picture_is_saved_under_a_new_name_in_this_schools_folder(self):
++        self.login('admin')
++        self.save_logo(picture('my crest (final).png'))
++        self.school.refresh_from_db()
++        self.assertTrue(self.school.logo.name.startswith('schools/testschool/logo/logo-'))
++        self.assertTrue(self.school.logo.name.endswith('.png'))
++        self.assertTrue(os.path.exists(self.school.logo.path))
++
++    def test_jpeg_and_webp_are_fine(self):
++        self.login('admin')
++        for name, fmt, end in (('c.jpg', 'JPEG', '.jpg'), ('c.webp', 'WEBP', '.webp')):
++            self.save_logo(picture(name, fmt))
++            self.school.refresh_from_db()
++            self.assertTrue(self.school.logo.name.endswith(end), name)
++
++    def test_bad_files_are_refused(self):
++        self.login('admin')
++        cases = [
++            SimpleUploadedFile('logo.png', b'<script>alert(1)</script>', content_type='image/png'),  # not a picture
++            picture('logo.gif', 'GIF'),                                     # wrong type
++            picture('logo.png', 'GIF'),                                     # GIF pretending to be PNG
++            picture('logo.svg'),                                            # wrong ending
++            picture('tiny.png', size=(8, 8)),                               # too small
++            SimpleUploadedFile('big.png', b'\x89PNG' + b'0' * (2 * 1024 * 1024 + 1), content_type='image/png'),
++        ]
++        for f in cases:
++            r = self.save_logo(f)
++            self.assertEqual(r.status_code, 200, f.name)                    # form shown again with the error
++            self.school.refresh_from_db()
++            self.assertFalse(self.school.logo, f.name)
++
++    def test_replacing_deletes_the_old_file(self):
++        self.login('admin')
++        self.save_logo(picture())
++        self.school.refresh_from_db()
++        old = self.school.logo.path
++        self.save_logo(picture('new.png'))
++        self.school.refresh_from_db()
++        self.assertNotEqual(self.school.logo.path, old)
++        self.assertFalse(os.path.exists(old))
++        self.assertTrue(AuditLog.objects.filter(action='Replaced school logo').exists())
++
++    def test_remove_is_logged(self):
++        self.login('admin')
++        self.save_logo(picture())
++        self.client.post(reverse('school_settings'), {'action': 'remove_logo'})
++        self.school.refresh_from_db()
++        self.assertFalse(self.school.logo)
++        self.assertTrue(AuditLog.objects.filter(action='Removed school logo').exists())
++
++    def test_only_admins_change_branding(self):
++        for who in ('teach', 'bursar', 'stud', 'parent'):
++            self.login(who)
++            self.save_logo(picture())
++            self.client.logout()
++        self.school.refresh_from_db()
++        self.assertFalse(self.school.logo)
++
++    def test_settings_page_has_preview_and_checks(self):
++        self.login('admin')
++        r = self.client.get(reverse('school_settings'))
++        self.assertContains(r, 'data-logo-preview')
++        self.assertContains(r, 'accept="image/png,image/jpeg,image/webp"')
++        self.assertNotContains(r, 'logo-clear')                             # removal only via the logged button
++
++    def test_sign_in_page_shows_scadmin_and_only_this_schools_logo(self):
++        self.login('admin')
++        self.save_logo(picture())
++        self.client.logout()
++        self.school.refresh_from_db()
++        r = self.client.get('/')
++        self.assertContains(r, 'auth-wordmark')
++        self.assertContains(r, 'Test School')
++        self.assertContains(r, self.school.logo.url)
++        self.assertNotContains(r, 'Bravo School')
++        r = self.client.get('/', HTTP_HOST='bravo.localhost')
++        self.assertContains(r, 'Bravo School')
++        self.assertNotContains(r, 'Test School')
++        self.assertNotContains(r, self.school.logo.url)
++        self.assertContains(r, 'auth-school-logo initial')                  # Bravo has no logo: first letter
++
++
++class AdminCodeGateTests(TwoSchoolsBase):
++    def setUp(self):
++        super().setUp()
++        with use_school(None):
++            self.owner = User.objects.create_superuser('owner', 'o@o.com', PW, is_staff=True,
++                                                       totp_secret=pyotp.random_base32(), two_factor_enabled=True)
++
++    def code(self):
++        return pyotp.TOTP(self.owner.totp_secret).now()
++
++    def remembered_device_login(self):
++        """Signed in without typing a code this session, e.g. on a remembered device."""
++        with use_school(None):
++            self.client.force_login(self.owner, backend='core.backends.SchoolBackend')
++
++    def get(self, path):
++        return self.client.get(path, HTTP_HOST='localhost')
++
++    def test_admin_asks_for_a_fresh_code(self):
++        self.remembered_device_login()
++        r = self.get(ADMIN)
++        self.assertEqual(r.status_code, 302)
++        self.assertTrue(r['Location'].startswith(reverse('admin_confirm')))
++
++    def test_wrong_code_does_not_open_admin_and_counts_as_a_failure(self):
++        self.remembered_device_login()
++        r = self.client.post(reverse('admin_confirm'), {'code': '000000', 'next': ADMIN}, HTTP_HOST='localhost')
++        self.assertEqual(r.status_code, 200)
++        self.assertNotIn(CODE_CHECKED_KEY, self.client.session)
++        self.assertEqual(self.get(ADMIN).status_code, 302)
++
++    def test_right_code_opens_admin(self):
++        self.remembered_device_login()
++        r = self.client.post(reverse('admin_confirm'), {'code': self.code(), 'next': ADMIN}, HTTP_HOST='localhost')
++        self.assertRedirects(r, ADMIN, fetch_redirect_response=False)
++        self.assertEqual(self.get(ADMIN).status_code, 200)
++        with unscoped():
++            self.assertTrue(AuditLog.objects.filter(action='Confirmed code for Django admin', actor=self.owner).exists())
++
++    def test_code_at_sign_in_counts_and_expires(self):
++        self.client.post(reverse('platform_login'), {'username': 'owner', 'password': PW}, HTTP_HOST='localhost')
++        self.client.post(reverse('two_factor_verify'), {'code': self.code()}, HTTP_HOST='localhost')
++        self.assertEqual(self.get(ADMIN).status_code, 200)
++        s = self.client.session
++        s[CODE_CHECKED_KEY] = int(timezone.now().timestamp()) - settings.ADMIN_CODE_MAX_AGE_HOURS * 3600 - 60
++        s.save()
++        self.assertEqual(self.get(ADMIN).status_code, 302)
++
++    def test_outside_next_is_ignored(self):
++        self.remembered_device_login()
++        r = self.client.post(reverse('admin_confirm'), {'code': self.code(), 'next': 'https://evil.example/'},
++                             HTTP_HOST='localhost')
++        self.assertRedirects(r, ADMIN, fetch_redirect_response=False)
++
++    def test_school_accounts_never_reach_admin_or_the_code_page(self):
++        self.login('admin')                                    # a school's own admin
++        self.assertEqual(self.client.get(ADMIN).status_code, 404)              # school address
++        self.assertEqual(self.client.get(reverse('admin_confirm')).status_code, 404)
++        self.assertNotEqual(self.get(ADMIN).status_code, 200)                  # main address
++
++    def test_admin_login_address_goes_to_platform_sign_in(self):
++        r = self.get(f'{ADMIN}login/')
++        self.assertEqual(r.status_code, 302)
++        self.assertIn(reverse('platform_login'), r['Location'])
++
++    def test_attendance_is_read_only_in_admin(self):
++        self.remembered_device_login()
++        self.client.post(reverse('admin_confirm'), {'code': self.code(), 'next': ADMIN}, HTTP_HOST='localhost')
++        with use_school(self.b):
++            pk = self.b_daily.pk
++        url = f'{ADMIN}core/dailyattendance/{pk}/change/'
++        self.assertEqual(self.get(url).status_code, 200)                       # can look
++        self.client.post(url, {'status': 'absent'}, HTTP_HOST='localhost')
++        with use_school(self.b):
++            self.assertEqual(DailyAttendance.objects.get(pk=pk).status, 'present')
++        self.assertEqual(self.get(f'{ADMIN}core/dailyattendance/add/').status_code, 403)
+diff --git a/core/test_attendance_audit.py b/core/test_attendance_audit.py
+new file mode 100644
+index 0000000..d2ae854
+--- /dev/null
++++ b/core/test_attendance_audit.py
+@@ -0,0 +1,243 @@
++"""Attendance audit trail, correction requests, who may see what, and school isolation."""
++import datetime
++
++from django.urls import reverse
++from django.utils import timezone
++
++from .models import (Attendance, AttendanceChange, AttendanceCorrection, Class, DailyAttendance, Enrollment,
++                     Subject, Teacher, User)
++from .test_tenancy import TwoSchoolsBase
++from .tests import PW, SchoolTestCase, verified
++
++
++class AttendanceAuditTests(SchoolTestCase):
++    def setUp(self):
++        super().setUp()
++        self.today = timezone.localdate()
++        self.past = self.today - datetime.timedelta(days=3)
++        self.reg_url = reverse('class_register', args=[self.klass.pk])
++        self.lesson_url = reverse('mark_attendance', args=[self.subject.pk])
++
++    def entry_url(self, kind, rec):
++        return reverse('attendance_entry', args=[kind, rec.pk])
++
++    def past_register(self, status='present'):
++        return DailyAttendance.objects.create(student=self.student, class_name=self.klass, date=self.past,
++                                              status=status, recorded_by=self.teacher.user,
++                                              marked_by=self.teacher.user)
++
++    def other_teacher(self):
++        tu = User.objects.create_user('other_t', password=PW, role='teacher', first_name='Yaw', last_name='Ofori')
++        t = Teacher.objects.create(user=tu, employee_id='T7')
++        verified(tu, 7)
++        return t
++
++    # ── First save and same-day changes ──
++    def test_first_save_records_who_took_it_and_when(self):
++        self.login('teach')
++        self.client.post(self.reg_url, {'date': self.today.isoformat(), f'status_{self.student.pk}': 'late'})
++        rec = DailyAttendance.objects.get(student=self.student)
++        self.assertEqual(rec.recorded_by, self.teacher.user)
++        self.assertIsNotNone(rec.recorded_at)
++        self.assertEqual(rec.marked_by, self.teacher.user)
++        self.assertFalse(AttendanceChange.objects.exists())          # a first entry isn't a change
++
++    def test_changing_a_saved_status_needs_a_reason_and_keeps_the_old_one(self):
++        self.login('teach')
++        day = self.today.isoformat()
++        self.client.post(self.reg_url, {'date': day, f'status_{self.student.pk}': 'absent'})
++        self.client.post(self.reg_url, {'date': day, f'status_{self.student.pk}': 'present'})   # no reason
++        self.assertEqual(DailyAttendance.objects.get(student=self.student).status, 'absent')
++        self.assertFalse(AttendanceChange.objects.exists())
++        self.client.post(self.reg_url, {'date': day, f'status_{self.student.pk}': 'present', 'reason': 'Was in the library'})
++        rec = DailyAttendance.objects.get(student=self.student)
++        self.assertEqual(rec.status, 'present')
++        self.assertEqual(rec.correction_reason, 'Was in the library')
++        self.assertEqual(rec.recorded_by, self.teacher.user)        # original author stays
++        change = AttendanceChange.objects.get()
++        self.assertEqual((change.old_status, change.new_status, change.changed_by),
++                         ('absent', 'present', self.teacher.user))
++
++    def test_saving_the_same_register_again_adds_no_history(self):
++        self.login('teach')
++        data = {'date': self.today.isoformat(), f'status_{self.student.pk}': 'late'}
++        self.client.post(self.reg_url, data)
++        self.client.post(self.reg_url, data)
++        self.assertFalse(AttendanceChange.objects.exists())
++
++    def test_lesson_changes_are_recorded_too(self):
++        self.login('teach')
++        day = self.today.isoformat()
++        self.client.post(self.lesson_url, {'date': day, f'status_{self.student.pk}': 'present'})
++        self.client.post(self.lesson_url, {'date': day, f'status_{self.student.pk}': 'absent', 'reason': 'Left early'})
++        rec = Attendance.objects.get(student=self.student)
++        self.assertEqual(rec.status, 'absent')
++        self.assertEqual(rec.changes.get().old_status, 'present')
++
++    # ── Earlier days ──
++    def test_teacher_cannot_silently_change_an_earlier_day(self):
++        rec = self.past_register('absent')
++        self.login('teach')
++        self.client.post(self.reg_url, {'date': self.past.isoformat(), f'status_{self.student.pk}': 'present',
++                                        'reason': 'sneaky'})
++        self.client.post(self.entry_url('register', rec), {'action': 'correct', 'status': 'present', 'reason': 'x'})
++        rec.refresh_from_db()
++        self.assertEqual(rec.status, 'absent')
++        self.assertFalse(AttendanceChange.objects.exists())
++
++    def test_teacher_asks_and_admin_approves(self):
++        rec = self.past_register('absent')
++        self.login('teach')
++        url = self.entry_url('register', rec)
++        self.assertContains(self.client.get(url), 'Ask for a correction')
++        self.client.post(url, {'action': 'request', 'status': 'present', 'reason': 'Note from the nurse'})
++        self.client.post(url, {'action': 'request', 'status': 'late', 'reason': 'again'})     # one at a time
++        req = AttendanceCorrection.objects.get()
++        self.assertEqual((req.state, req.requested_by), (AttendanceCorrection.PENDING, self.teacher.user))
++        rec.refresh_from_db()
++        self.assertEqual(rec.status, 'absent')                      # nothing changes until approved
++        self.client.post(reverse('attendance_corrections'), {'pk': req.pk, 'action': 'approve'})
++        self.assertEqual(AttendanceCorrection.objects.get().state, AttendanceCorrection.PENDING)   # teachers can't approve
++
++        self.client.logout()
++        self.login('admin')
++        self.assertContains(self.client.get(reverse('attendance_corrections')), 'Note from the nurse')
++        self.client.post(reverse('attendance_corrections'), {'pk': req.pk, 'action': 'approve'})
++        rec.refresh_from_db()
++        req.refresh_from_db()
++        self.assertEqual(rec.status, 'present')
++        self.assertEqual(req.state, AttendanceCorrection.APPROVED)
++        self.assertEqual(req.reviewed_by, self.admin)
++        change = rec.changes.get()
++        self.assertEqual((change.old_status, change.changed_by), ('absent', self.admin))
++        self.assertIn('Note from the nurse', change.reason)
++
++    def test_declining_needs_a_note_and_changes_nothing(self):
++        rec = self.past_register('absent')
++        req = AttendanceCorrection.objects.create(kind='register', daily=rec, requested_status='present',
++                                                  reason='please', requested_by=self.teacher.user)
++        self.login('admin')
++        self.client.post(reverse('attendance_corrections'), {'pk': req.pk, 'action': 'decline'})
++        req.refresh_from_db()
++        self.assertEqual(req.state, AttendanceCorrection.PENDING)
++        self.client.post(reverse('attendance_corrections'), {'pk': req.pk, 'action': 'decline',
++                                                             'review_note': 'Register was right'})
++        req.refresh_from_db()
++        rec.refresh_from_db()
++        self.assertEqual(req.state, AttendanceCorrection.DECLINED)
++        self.assertEqual(rec.status, 'absent')
++        self.assertFalse(AttendanceChange.objects.exists())
++
++    def test_bad_request_ids_are_404_not_errors(self):
++        self.login('admin')
++        for pk in ('abc', '', '99999'):
++            r = self.client.post(reverse('attendance_corrections'), {'pk': pk, 'action': 'approve'})
++            self.assertEqual(r.status_code, 404, pk)
++
++    def test_admin_corrects_an_earlier_day_with_a_reason(self):
++        rec = self.past_register('absent')
++        self.login('admin')
++        url = self.entry_url('register', rec)
++        self.client.post(url, {'action': 'correct', 'status': 'excused', 'reason': ''})
++        rec.refresh_from_db()
++        self.assertEqual(rec.status, 'absent')
++        self.client.post(url, {'action': 'correct', 'status': 'excused', 'reason': 'Parent called'})
++        rec.refresh_from_db()
++        self.assertEqual((rec.status, rec.marked_by, rec.recorded_by), ('excused', self.admin, self.teacher.user))
++        self.assertContains(self.client.get(url), 'Parent called')
++
++    def test_nobody_saves_the_future(self):
++        self.login('admin')
++        future = (self.today + datetime.timedelta(days=2)).isoformat()
++        self.client.post(self.lesson_url, {'date': future, f'status_{self.student.pk}': 'absent'})
++        self.assertFalse(Attendance.objects.exists())
++
++    # ── Who sees what ──
++    def test_teacher_only_sees_their_own_classes_and_lessons(self):
++        other = self.other_teacher()
++        rec = self.past_register()
++        lesson = Attendance.objects.create(student=self.student, subject=self.subject, date=self.past)
++        self.login('other_t')
++        self.assertEqual(self.client.get(self.entry_url('register', rec)).status_code, 403)
++        self.assertEqual(self.client.get(self.entry_url('lesson', lesson)).status_code, 403)
++        r = self.client.get(reverse('attendance_history'), {'from': self.past.isoformat()})
++        self.assertNotContains(r, 'Ama Owusu')
++        self.assertEqual(self.client.get(reverse('attendance_history'), {'class': self.klass.pk}).status_code, 403)
++        self.assertEqual(self.client.get(reverse('attendance_history'),
++                                         {'kind': 'lesson', 'subject': self.subject.pk}).status_code, 403)
++        r = self.client.get(reverse('attendance_history'), {'from': self.past.isoformat(), 'export': 'csv'})
++        self.assertNotIn('Ama Owusu', r.content.decode())
++        self.assertTrue(other)
++
++    def test_class_teacher_sees_history_and_csv(self):
++        self.past_register('late')
++        self.login('teach')
++        r = self.client.get(reverse('attendance_history'), {'from': self.past.isoformat()})
++        self.assertContains(r, 'Ama Owusu')
++        csv = self.client.get(reverse('attendance_history'), {'from': self.past.isoformat(), 'export': 'csv'})
++        self.assertIn('Recorded by', csv.content.decode())
++        self.assertIn('Ama Owusu', csv.content.decode())
++
++    def test_accountant_has_no_attendance_access(self):
++        self.past_register()
++        self.login('bursar')
++        for url in (reverse('attendance_home'), reverse('attendance_history'), reverse('attendance_corrections'),
++                    self.reg_url, self.lesson_url):
++            self.assertNotEqual(self.client.get(url).status_code, 200, url)
++        r = self.client.get(reverse('reports'))
++        self.assertEqual(r.status_code, 200)
++        self.assertNotContains(r, '<th>Attendance</th>', html=False)
++        csv = self.client.get(reverse('reports'), {'export': 'csv'}).content.decode()
++        self.assertNotIn('Attendance', csv.splitlines()[0])
++
++    def test_admin_still_sees_attendance_in_reports(self):
++        self.login('admin')
++        self.assertContains(self.client.get(reverse('reports')), '<th>Attendance</th>', html=False)
++        csv = self.client.get(reverse('reports'), {'export': 'csv'}).content.decode()
++        self.assertIn('Attendance %', csv.splitlines()[0])
++
++    def test_students_and_parents_cannot_open_staff_attendance_pages(self):
++        rec = self.past_register()
++        for who in ('stud', 'parent'):
++            self.login(who)
++            for url in (reverse('attendance_history'), reverse('attendance_corrections'),
++                        self.entry_url('register', rec)):
++                self.assertNotEqual(self.client.get(url).status_code, 200, (who, url))
++            self.assertEqual(self.client.get(reverse('my_attendance')).status_code, 200)
++            self.client.logout()
++
++    def test_admin_dashboard_flags_pending_requests(self):
++        rec = self.past_register('absent')
++        AttendanceCorrection.objects.create(kind='register', daily=rec, requested_status='present',
++                                            reason='please', requested_by=self.teacher.user)
++        self.login('admin')
++        self.assertContains(self.client.get(reverse('attendance_home')), reverse('attendance_corrections'))
++
++    def test_unknown_entry_kind_is_404(self):
++        rec = self.past_register()
++        self.login('admin')
++        self.assertEqual(self.client.get(f'/attendance/entry/grades/{rec.pk}/').status_code, 404)
++
++
++class AttendanceSchoolIsolationTests(TwoSchoolsBase):
++    """Another school's attendance never shows up, even by guessing its number."""
++    def test_other_schools_entries_are_404(self):
++        self.login('admin')
++        self.assertEqual(self.client.get(reverse('attendance_entry', args=['register', self.b_daily.pk])).status_code, 404)
++        self.assertEqual(self.client.get(reverse('attendance_entry', args=['lesson', self.b_att.pk])).status_code, 404)
++        r = self.client.get(reverse('attendance_history'), {'from': (timezone.localdate() - datetime.timedelta(days=5)).isoformat()})
++        self.assertNotContains(r, 'Bstudent')
++        self.assertNotContains(r, 'Bravo 1')
++        self.assertEqual(self.client.get(reverse('attendance_history'), {'class': self.b_class.pk}).status_code, 403)
++
++    def test_other_schools_requests_cannot_be_approved(self):
++        from .tenancy import use_school
++        with use_school(self.b):
++            req = AttendanceCorrection.objects.create(kind='register', daily=self.b_daily, requested_status='absent',
++                                                      reason='x', requested_by=self.b_teacher.user)
++        self.login('admin')
++        r = self.client.post(reverse('attendance_corrections'), {'pk': req.pk, 'action': 'approve'})
++        self.assertEqual(r.status_code, 404)
++        with use_school(self.b):
++            req.refresh_from_db()
++            self.assertEqual(req.state, AttendanceCorrection.PENDING)
+diff --git a/core/test_role_login.py b/core/test_role_login.py
+index f039905..e2f8ba1 100644
+--- a/core/test_role_login.py
++++ b/core/test_role_login.py
+@@ -63,9 +63,23 @@ class RolePickerTests(RoleLoginBase):
+         self.assertEqual(r.status_code, 200)
+         self.assertTemplateUsed(r, 'auth/role_select.html')
+         for code, info in SIGN_IN_ROLES.items():
+-            self.assertContains(r, f'href="{form(code)}"')
++            self.assertContains(r, f'name="role" value="{code}"')         # a choice, not a link
+             self.assertContains(r, info['label'])
++        self.assertContains(r, 'data-role-continue')                       # step 1 ends with Continue
++        self.assertNotContains(r, 'type="password"')                       # no form until a type is chosen
+         self.assertContains(r, 'Test School')
++        self.assertContains(r, 'ScAdmin')
++
++    def test_continue_opens_the_chosen_form(self):
++        for code in SIGN_IN_ROLES:
++            self.assertRedirects(self.client.get('/', {'role': code}), form(code), fetch_redirect_response=False)
++
++    def test_continue_without_a_choice_stays_on_the_picker(self):
++        for bad in ('', 'platform', 'superuser'):
++            r = self.client.get('/', {'role': bad})
++            self.assertEqual(r.status_code, 200, bad)
++            self.assertTemplateUsed(r, 'auth/role_select.html')
++            self.assertContains(r, 'Choose your account type')
+ 
+     def test_each_role_has_its_own_form_with_the_usual_parts(self):
+         for code, info in SIGN_IN_ROLES.items():
+@@ -75,7 +89,8 @@ class RolePickerTests(RoleLoginBase):
+             self.assertContains(r, 'type="password"')
+             self.assertContains(r, 'data-toggle-password="password"')      # show / hide password
+             self.assertContains(r, reverse('password_reset'))              # forgot password
+-            self.assertContains(r, 'href="/"')                             # back to account types
++            self.assertContains(r, f'href="/?was={code}"')                 # back to account types
++            self.assertContains(r, 'Step 2 of 2')
+ 
+     def test_unknown_role_and_main_address_are_404(self):
+         self.assertEqual(self.client.get('/sign-in/platform/').status_code, 404)
+@@ -91,13 +106,17 @@ class RolePickerTests(RoleLoginBase):
+         r = self.client.get('/profile/')
+         self.assertRedirects(r, '/?next=/profile/', fetch_redirect_response=False)
+         r = self.client.get('/?next=/profile/')
+-        self.assertContains(r, 'href="/sign-in/student/?next=/profile/"')
++        self.assertContains(r, 'name="next" value="/profile/"')
++        r = self.client.get('/', {'role': 'student', 'next': '/profile/'})
++        self.assertRedirects(r, '/sign-in/student/?next=%2Fprofile%2F', fetch_redirect_response=False)
+         r = self.client.post('/sign-in/student/?next=/profile/', {'username': 'stud', 'password': PW})
+         self.assertRedirects(r, '/profile/', fetch_redirect_response=False)
+ 
+     def test_outside_next_links_are_dropped(self):
+         r = self.client.get('/?next=https://evil.example/')
+         self.assertNotContains(r, 'evil.example')
++        r = self.client.get('/', {'role': 'student', 'next': 'https://evil.example/'})
++        self.assertRedirects(r, form('student'), fetch_redirect_response=False)
+ 
+     def test_signed_in_people_go_straight_to_their_dashboard(self):
+         self.login('teach')
+diff --git a/core/test_tenancy.py b/core/test_tenancy.py
+index 510a1d4..7a4109e 100644
+--- a/core/test_tenancy.py
++++ b/core/test_tenancy.py
+@@ -302,7 +302,14 @@ class PlatformOwnerTests(TwoSchoolsBase):
+             self.owner = User.objects.create_superuser('owner', 'o@o.com', PW, is_staff=True)
+ 
+     def owner_login(self):
+-        r = self.client.post(reverse('platform_login'), {'username': 'owner', 'password': PW}, HTTP_HOST='localhost')
++        # Platform owners sign in with a password and a 2-step code.
++        import pyotp
++        with use_school(None):
++            self.owner.totp_secret, self.owner.two_factor_enabled = pyotp.random_base32(), True
++            self.owner.save(update_fields=['totp_secret', 'two_factor_enabled'])
++        self.client.post(reverse('platform_login'), {'username': 'owner', 'password': PW}, HTTP_HOST='localhost')
++        self.client.post(reverse('two_factor_verify'), {'code': pyotp.TOTP(self.owner.totp_secret).now()},
++                         HTTP_HOST='localhost')
+         self.assertEqual(self.client.session['_auth_user_id'], str(self.owner.pk))
+ 
+     def test_school_admin_cannot_reach_platform_controls(self):
+diff --git a/core/tests.py b/core/tests.py
+index 6dbee6f..85280a7 100644
+--- a/core/tests.py
++++ b/core/tests.py
+@@ -388,13 +388,15 @@ class AttendanceTests(SchoolTestCase):
+         self.assertEqual([c.name for c in Class.objects.all()], ['Creche', 'KG 2B', 'Basic 4A', 'JHS1A'])
+ 
+     def test_class_teacher_takes_the_morning_register(self):
++        TODAY = timezone.localdate().isoformat()
+         self.login('teach')
+         url = reverse('class_register', args=[self.klass.pk])
+         self.assertEqual(self.client.get(url).status_code, 200)
+-        self.client.post(url, {'date': '2026-01-12', f'status_{self.student.pk}': 'late',
+-                               f'status_{self.other.pk}': 'excused', f'note_{self.other.pk}': 'Hospital visit'})
+-        self.client.post(url, {'date': '2026-01-12', f'status_{self.student.pk}': 'present',
++        self.client.post(url, {'date': TODAY, f'status_{self.student.pk}': 'late',
+                                f'status_{self.other.pk}': 'excused', f'note_{self.other.pk}': 'Hospital visit'})
++        self.client.post(url, {'date': TODAY, f'status_{self.student.pk}': 'present',
++                               f'status_{self.other.pk}': 'excused', f'note_{self.other.pk}': 'Hospital visit',
++                               'reason': 'Arrived on time after all'})
+         self.assertEqual(DailyAttendance.objects.count(), 2)
+         self.assertEqual(DailyAttendance.objects.get(student=self.student).status, 'present')
+         self.assertEqual(DailyAttendance.objects.get(student=self.other).note, 'Hospital visit')
+@@ -415,9 +417,10 @@ class AttendanceTests(SchoolTestCase):
+         self.assertFalse(DailyAttendance.objects.exists())
+ 
+     def test_parents_get_one_message_when_their_child_is_absent(self):
++        TODAY = timezone.localdate().isoformat()
+         self.login('teach')
+         url = reverse('class_register', args=[self.klass.pk])
+-        data = {'date': '2026-01-12', 'notify_parents': 'on', f'status_{self.student.pk}': 'absent'}
++        data = {'date': TODAY, 'notify_parents': 'on', f'status_{self.student.pk}': 'absent'}
+         self.client.post(url, data)
+         self.client.post(url, data)  # saving again doesn't send a second message
+         msgs = Message.objects.filter(recipient=self.parent.user)
+@@ -425,9 +428,10 @@ class AttendanceTests(SchoolTestCase):
+         self.assertIn('absent', msgs.get().body)
+ 
+     def test_no_parent_message_when_box_unticked(self):
++        TODAY = timezone.localdate().isoformat()
+         self.login('teach')
+         self.client.post(reverse('class_register', args=[self.klass.pk]),
+-                         {'date': '2026-01-12', f'status_{self.student.pk}': 'absent'})
++                         {'date': TODAY, f'status_{self.student.pk}': 'absent'})
+         self.assertFalse(Message.objects.filter(recipient=self.parent.user).exists())
+ 
+     def test_lesson_attendance_starts_from_the_morning_register(self):
+@@ -440,7 +444,8 @@ class AttendanceTests(SchoolTestCase):
+         self.assertEqual(r.context['premarked'], 1)
+ 
+     def test_skipped_lesson_is_flagged(self):
+-        day = datetime.date(2026, 1, 12)
++        TODAY = timezone.localdate().isoformat()
++        day = timezone.localdate()
+         DailyAttendance.objects.create(student=self.student, class_name=self.klass, date=day, status='present')
+         self.login('teach')
+         url = reverse('mark_attendance', args=[self.subject.pk])
+@@ -455,11 +460,11 @@ class AttendanceTests(SchoolTestCase):
+         self.login('other_t')
+         self.assertEqual(self.client.get(reverse('mark_attendance', args=[self.subject.pk])).status_code, 403)
+         self.client.logout()
+-        self.login('admin')  # admin can view but not save
++        self.login('admin')  # admins can mark a lesson when the teacher is away
+         url = reverse('mark_attendance', args=[self.subject.pk])
+         self.assertEqual(self.client.get(url).status_code, 200)
+-        self.assertEqual(self.client.post(url, {'date': '2026-01-12'}).status_code, 403)
+-        self.assertFalse(Attendance.objects.exists())
++        self.assertEqual(self.client.post(url, {'date': '2026-01-12'}).status_code, 302)
++        self.assertEqual(Attendance.objects.filter(recorded_by=self.admin).count(), 2)
+ 
+     def test_lower_school_has_no_lesson_attendance(self):
+         _, _, kg_subject = self.make_kg()
+@@ -494,10 +499,11 @@ class AttendanceTests(SchoolTestCase):
+         self.assertContains(r, 'Missed lessons')
+ 
+     def test_marking_twice_updates_instead_of_duplicating(self):
++        TODAY = timezone.localdate().isoformat()
+         self.login('teach')
+         url = f'/subjects/{self.subject.pk}/attendance/'
+         for status in ('late', 'present'):
+-            self.client.post(url, {'date': '2026-01-12', f'status_{self.student.pk}': status})
++            self.client.post(url, {'date': TODAY, f'status_{self.student.pk}': status, 'reason': 'Fixing a slip'})
+         self.assertEqual(Attendance.objects.filter(student=self.student).count(), 1)
+         self.assertEqual(Attendance.objects.get(student=self.student).status, 'present')
+ 
+diff --git a/core/urls.py b/core/urls.py
+index 4e632b5..acc7b5a 100644
+--- a/core/urls.py
++++ b/core/urls.py
+@@ -1,6 +1,6 @@
+ from django.urls import path
+ from django.contrib.auth import views as auth_views
+-from . import views, auth_views as sign_in, platform_views as platform, school_views
++from . import views, auth_views as sign_in, platform_views as platform, school_views, attendance_views
+ 
+ urlpatterns = [
+     # ── Sign in / out ──
+@@ -17,6 +17,7 @@ urlpatterns = [
+     path('signup/done/',             platform.signup_done, name='signup_done'),
+     path('find-school/',             platform.find_school, name='find_school'),
+     path('platform/sign-in/',        sign_in.user_login,   name='platform_login'),
++    path('platform/confirm-code/',   sign_in.admin_confirm, name='admin_confirm'),
+     path('platform/',                platform.platform_home,      name='platform_home'),
+     path('platform/schools/<int:pk>/', platform.platform_school,  name='platform_school'),
+     path('platform/plans/',          platform.platform_plans,     name='platform_plans'),
+@@ -69,6 +70,9 @@ urlpatterns = [
+     # ── Teaching ──
+     path('subjects/',                             views.subjects_overview, name='subjects_overview'),
+     path('attendance/',                 views.attendance_home,   name='attendance_home'),
++    path('attendance/history/',         attendance_views.attendance_history,     name='attendance_history'),
++    path('attendance/corrections/',     attendance_views.attendance_corrections, name='attendance_corrections'),
++    path('attendance/entry/<str:kind>/<int:pk>/', attendance_views.attendance_entry, name='attendance_entry'),
+     path('classes/<int:class_id>/register/', views.class_register, name='class_register'),
+     path('subjects/<int:subject_id>/attendance/', views.mark_attendance,   name='mark_attendance'),
+     path('subjects/<int:subject_id>/grades/',     views.enter_grades,      name='enter_grades'),
+diff --git a/core/views.py b/core/views.py
+index 5577639..a583e1d 100644
+--- a/core/views.py
++++ b/core/views.py
+@@ -6,6 +6,7 @@ from django.contrib import messages
+ from django.contrib.auth.decorators import login_required
+ from django.core.exceptions import PermissionDenied
+ from django.core.paginator import Paginator
++from django.db import transaction
+ from django.db.models import Avg, Count, Q, Sum
+ from django.http import FileResponse, Http404, HttpResponse
+ from django.shortcuts import get_object_or_404, redirect, render
+@@ -16,6 +17,7 @@ from .models import (
+     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
+     FeePayment, FeeStructure, Timetable, AcademicSession, SchoolSettings, AuditLog,
+     IdentityVerification, Announcement, Assignment, Submission, Message, School,
++    AttendanceChange, AttendanceCorrection,
+ )
+ from .forms import (
+     StudentForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
+@@ -247,6 +249,10 @@ def admin_dashboard(request):
+         attention.append(('shield', f"{reviews} Ghana Card check(s) need your review", 'identity_queue', None))
+     if registers_missing and today.weekday() < 5:
+         attention.append(('check', f"{len(registers_missing)} class register(s) not taken yet today", 'attendance_home', None))
++    corrections = AttendanceCorrection.objects.filter(state=AttendanceCorrection.PENDING).count()
++    if corrections:
++        attention.append(('alert', f"{corrections} attendance correction request{'s' if corrections != 1 else ''} to review",
++                          'attendance_corrections', None))
+     if chronic:
+         attention.append(('alert', f"{chronic} student(s) absent 3+ days in the last 2 weeks", 'reports', None))
+     if fees['owing_count']:
+@@ -630,10 +636,76 @@ def can_mark_register(user, klass):
+ 
+ 
+ def can_mark_lesson(user, subject):
+-    """Only the subject's own teacher marks lesson attendance (admins can view it)."""
++    """The subject's own teacher marks lesson attendance. Admins can too, for example when the
++    teacher is away."""
++    if user.role == 'admin':
++        return True
+     return user.role == 'teacher' and bool(subject.teacher_id) and subject.teacher.user_id == user.id
+ 
+ 
++def attendance_editable(user, day):
++    """Teachers keep today's attendance up to date. Earlier days are corrected by the school
++    admin, or by the admin approving a teacher's correction request. Nobody saves the future."""
++    today = timezone.localdate()
++    if day > today:
++        return False
++    return user.role == 'admin' or day == today
++
++
++def apply_attendance_change(record, kind, status, note, reason, user):
++    """Change a saved entry and keep a copy of what it was. Returns True if anything changed."""
++    if record.status == status and record.note == note:
++        return False
++    AttendanceChange.objects.create(
++        kind=kind, daily=record if kind == 'register' else None, lesson=record if kind == 'lesson' else None,
++        old_status=record.status, new_status=status, old_note=record.note, new_note=note,
++        reason=reason, changed_by=user)
++    if record.status != status:
++        record.correction_reason = reason
++    record.status, record.note, record.marked_by = status, note, user
++    record.save()
++    return True
++
++
++def save_attendance(request, kind, students, posted, existing, new_fields, reason):
++    """Save a whole register or lesson in one go. New entries record who took them; changed
++    entries keep their history. A changed status on an entry that was already saved needs a
++    reason, otherwise nothing is saved and None is returned."""
++    model = DailyAttendance if kind == 'register' else Attendance
++    if not reason and any(st.pk in existing and existing[st.pk].status != posted[st.pk][0] for st in students):
++        return None
++    created = changed = 0
++    now = timezone.now()
++    with transaction.atomic():
++        for st in students:
++            status, note = posted[st.pk]
++            rec = existing.get(st.pk)
++            if rec is None:
++                model.objects.create(**new_fields(st), status=status, note=note,
++                                     recorded_by=request.user, recorded_at=now, marked_by=request.user)
++                created += 1
++            elif kind == 'register' and rec.class_name_id != new_fields(st)['class_name'].pk:
++                rec.class_name = new_fields(st)['class_name']
++                apply_attendance_change(rec, kind, status, note, reason, request.user) or rec.save()
++                changed += 1
++            elif apply_attendance_change(rec, kind, status, note, reason, request.user):
++                changed += 1
++    return created, changed
++
++
++def register_rows(students, existing, posted=None, extra=None):
++    rows = []
++    for st in students:
++        rec = existing.get(st.pk)
++        status, note = (posted[st.pk] if posted else
++                        (rec.status, rec.note) if rec else ('present', ''))
++        row = {'student': st, 'status': status, 'note': note, 'rec': rec}
++        if extra:
++            row.update(extra(st, rec))
++        rows.append(row)
++    return rows
++
++
+ def notify_parents_of_absence(request, student, klass, day, note=''):
+     """In-app message to every parent linked to an absent child."""
+     sent = 0
+@@ -700,9 +772,19 @@ def attendance_home(request):
+             if group:
+                 levels.append({'label': label, 'done': sum(1 for c in group if c.taken), 'total': len(group)})
+ 
++    # Admin's monitoring: everyone marked across the school that day, and requests to review.
++    totals = None
++    if user.role == 'admin':
++        totals = {k: 0 for k, _ in DailyAttendance.STATUS}
++        for row in DailyAttendance.objects.filter(date=day).values('status').annotate(n=Count('pk')):
++            totals[row['status']] = row['n']
++    pending = AttendanceCorrection.objects.filter(state=AttendanceCorrection.PENDING)
++    if user.role != 'admin':
++        pending = pending.filter(requested_by=user)
++
+     return render(request, 'attendance_home.html', {
+         'mode': mode, 'day': day, 'registers': registers, 'lessons': lessons, 'levels': levels,
+-        'is_today': day == timezone.localdate(),
++        'is_today': day == timezone.localdate(), 'totals': totals, 'pending_count': pending.count(),
+     })
+ 
+ 
+@@ -714,44 +796,60 @@ def class_register(request, class_id):
+         raise PermissionDenied
+     day = parse_date(request.POST.get('date') or request.GET.get('date'))
+     students = list(class_students(klass))
++    can_edit = attendance_editable(request.user, day)
++    existing = {a.student_id: a for a in DailyAttendance.objects.filter(student__in=students, date=day)
++                .select_related('recorded_by', 'marked_by').annotate(n_changes=Count('changes'))}
++    posted = None
+ 
+     if request.method == 'POST':
+         if day > timezone.localdate():
+             messages.error(request, "You can't take a register for a future date.")
+             return redirect(f"{request.path}?date={day}")
++        if not can_edit:
++            messages.error(request, "Registers from earlier days can only be corrected by the school admin. "
++                                    "Open a pupil's entry to request a correction.")
++            return redirect(f"{request.path}?date={day}")
+         posted = read_register(request, students, DailyAttendance)
+-        before = dict(DailyAttendance.objects.filter(class_name=klass, date=day).values_list('student_id', 'status'))
+-        notify = request.POST.get('notify_parents') == 'on'
+-        told = 0
+-        for st in students:
+-            status, note = posted[st.pk]
+-            DailyAttendance.objects.update_or_create(
+-                student=st, date=day,
+-                defaults={'class_name': klass, 'status': status, 'note': note, 'marked_by': request.user})
+-            if notify and status == 'absent' and before.get(st.pk) != 'absent':
+-                told += notify_parents_of_absence(request, st, klass, day, note)
+-        audit(request, 'Took class register', f"{klass} · {day} · {sum(1 for v in posted.values() if v[0] == 'absent')} absent")
+-        msg = f"Register saved for {klass} on {day:%a %d %b}."
+-        if told:
+-            msg += f" {told} parent{'s' if told != 1 else ''} told about absences."
+-        messages.success(request, msg)
+-        return redirect(f"{request.path}?date={day}")
+-
+-    existing = {a.student_id: a for a in DailyAttendance.objects.filter(class_name=klass, date=day)}
++        reason = request.POST.get('reason', '').strip()[:200]
++        before = {pk: rec.status for pk, rec in existing.items()}
++        result = save_attendance(request, 'register', students, posted, existing,
++                                 lambda st: {'student': st, 'date': day, 'class_name': klass}, reason)
++        if result is None:
++            messages.error(request, "This register was already taken. Add a reason for the changes you made, "
++                                    "then save again.")
++        else:
++            created, changed = result
++            told = 0
++            if request.POST.get('notify_parents') == 'on':
++                for st in students:
++                    status, note = posted[st.pk]
++                    if status == 'absent' and before.get(st.pk) != 'absent':
++                        told += notify_parents_of_absence(request, st, klass, day, note)
++            absent = sum(1 for v in posted.values() if v[0] == 'absent')
++            audit(request, 'Took class register' if not existing else 'Changed class register',
++                  f"{klass} · {day} · {absent} absent · {changed} changed" + (f" · {reason}" if reason else ''))
++            msg = (f"Register saved for {klass} on {day:%a %d %b}." if created or not changed
++                   else f"{changed} change{'s' if changed != 1 else ''} saved for {klass} on {day:%a %d %b}.")
++            if existing and not created and not changed:
++                msg = "Nothing changed, so there was nothing to save."
++            if told:
++                msg += f" {told} parent{'s' if told != 1 else ''} told about absences."
++            messages.success(request, msg)
++            return redirect(f"{request.path}?date={day}")
++
+     recent_days = school_days(5, day - timedelta(days=1))
+     history = {}
+     for a in DailyAttendance.objects.filter(student__in=students, date__in=recent_days):
+         history.setdefault(a.student_id, {})[a.date] = a.status
+-    rows = []
+-    for st in students:
+-        rec = existing.get(st.pk)
+-        rows.append({'student': st, 'status': rec.status if rec else 'present', 'note': rec.note if rec else '',
+-                     'recent': [history.get(st.pk, {}).get(d) for d in recent_days]})
++    rows = register_rows(students, existing, posted,
++                         lambda st, rec: {'recent': [history.get(st.pk, {}).get(d) for d in recent_days]})
+     counts = {k: sum(1 for r in rows if r['status'] == k) for k, _ in DailyAttendance.STATUS}
+     return render(request, 'attendance_register.html', {
+         'klass': klass, 'rows': rows, 'date': day.isoformat(), 'day': day, 'already_marked': bool(existing),
+-        'statuses': DailyAttendance.STATUS, 'counts': counts, 'mode': 'class',
+-        'future': day > timezone.localdate(), 'can_edit': True,
++        'statuses': DailyAttendance.STATUS, 'counts': counts, 'mode': 'class', 'kind': 'register',
++        'future': day > timezone.localdate(), 'can_edit': can_edit,
++        'locked': not can_edit and day <= timezone.localdate(),
++        'reason': request.POST.get('reason', '') if posted else '',
+     })
+ 
+ 
+@@ -760,55 +858,69 @@ def mark_attendance(request, subject_id):
+     """Lesson attendance for one JHS subject. Absent-at-register students start as absent."""
+     subject = get_object_or_404(Subject.objects.select_related('class_name', 'teacher__user'), pk=subject_id)
+     user = request.user
+-    if user.role == 'teacher' and not can_mark_lesson(user, subject):
++    if not can_mark_lesson(user, subject):
+         raise PermissionDenied
+     if not subject.class_name.is_jhs:
+         messages.info(request, f"{subject.class_name} takes one daily register instead of lesson attendance.")
+         if can_mark_register(user, subject.class_name):
+             return redirect('class_register', subject.class_name_id)
+         return redirect('attendance_home')
+-    can_edit = can_mark_lesson(user, subject)
+     day = parse_date(request.POST.get('date') or request.GET.get('date'))
++    can_edit = attendance_editable(user, day)
+     students = list(class_students(subject.class_name))
++    existing = {a.student_id: a for a in Attendance.objects.filter(subject=subject, date=day)
++                .select_related('recorded_by', 'marked_by').annotate(n_changes=Count('changes'))}
++    posted = None
+ 
+     if request.method == 'POST':
+-        if not can_edit:
+-            raise PermissionDenied
+         if day > timezone.localdate():
+             messages.error(request, "You can't take attendance for a future date.")
+             return redirect(f"{request.path}?date={day}")
++        if not can_edit:
++            messages.error(request, "Lessons from earlier days can only be corrected by the school admin. "
++                                    "Open a student's entry to request a correction.")
++            return redirect(f"{request.path}?date={day}")
+         posted = read_register(request, students, Attendance)
+-        for st in students:
+-            status, note = posted[st.pk]
+-            Attendance.objects.update_or_create(
+-                student=st, subject=subject, date=day,
+-                defaults={'status': status, 'note': note, 'marked_by': user})
+-        audit(request, 'Saved lesson attendance', f"{subject} · {day}")
+-        messages.success(request, f"Lesson attendance saved for {day:%a %d %b}.")
+-        return redirect(f"{request.path}?date={day}")
+-
+-    existing = {a.student_id: a for a in Attendance.objects.filter(subject=subject, date=day)}
+-    morning = dict(DailyAttendance.objects.filter(student__in=students, date=day).values_list('student_id', 'status'))
+-    rows, premarked = [], 0
+-    for st in students:
+-        rec = existing.get(st.pk)
+-        am = morning.get(st.pk)
+-        if rec:
+-            status = rec.status
+-        elif am in ('absent', 'excused'):
+-            status, premarked = am, premarked + 1
++        reason = request.POST.get('reason', '').strip()[:200]
++        result = save_attendance(request, 'lesson', students, posted, existing,
++                                 lambda st: {'student': st, 'subject': subject, 'date': day}, reason)
++        if result is None:
++            messages.error(request, "This lesson was already marked. Add a reason for the changes you made, "
++                                    "then save again.")
+         else:
+-            status = 'present'
+-        rows.append({'student': st, 'status': status, 'note': rec.note if rec else '', 'morning': am,
+-                     'skipped': am in ATTENDED and status == 'absent' and bool(rec)})
++            created, changed = result
++            audit(request, 'Saved lesson attendance' if not existing else 'Changed lesson attendance',
++                  f"{subject} · {day} · {changed} changed" + (f" · {reason}" if reason else ''))
++            if existing and not created and not changed:
++                messages.success(request, "Nothing changed, so there was nothing to save.")
++            else:
++                messages.success(request, f"Lesson attendance saved for {day:%a %d %b}.")
++            return redirect(f"{request.path}?date={day}")
++
++    morning = dict(DailyAttendance.objects.filter(student__in=students, date=day).values_list('student_id', 'status'))
++    premarked = 0
++    if not existing and not posted:
++        posted = {}
++        for st in students:
++            am = morning.get(st.pk)
++            if am in ('absent', 'excused'):
++                posted[st.pk], premarked = (am, ''), premarked + 1
++            else:
++                posted[st.pk] = ('present', '')
++    rows = register_rows(students, existing, posted, lambda st, rec: {
++        'morning': morning.get(st.pk),
++        'skipped': morning.get(st.pk) in ATTENDED and bool(rec) and rec.status == 'absent'})
+     counts = {k: sum(1 for r in rows if r['status'] == k) for k, _ in Attendance.STATUS}
+     period = Timetable.objects.filter(subject=subject, day=day.strftime('%A').lower()).order_by('start_time').first()
+     return render(request, 'attendance_register.html', {
+         'subject': subject, 'klass': subject.class_name, 'rows': rows, 'date': day.isoformat(), 'day': day,
+         'already_marked': bool(existing), 'statuses': Attendance.STATUS, 'counts': counts, 'mode': 'subject',
+-        'morning_taken': bool(morning), 'premarked': premarked if not existing else 0, 'period': period,
++        'kind': 'lesson', 'morning_taken': bool(morning), 'premarked': premarked, 'period': period,
+         'future': day > timezone.localdate(), 'can_edit': can_edit,
++        'locked': not can_edit and day <= timezone.localdate(),
++        'covering': user.role == 'admin' and not (subject.teacher_id and subject.teacher.user_id == user.id),
+         'skipped': sum(1 for r in rows if r['skipped']),
++        'reason': request.POST.get('reason', '') if request.method == 'POST' else '',
+     })
+ 
+ 
+@@ -1514,12 +1626,14 @@ def reset_two_factor(request, pk):
+ # ══════════════════════════════════════════════════════════
+ @role_required('admin', 'accountant')
+ def reports(request):
++    show_attendance = request.user.role == 'admin'      # accountants work with fees only
+     rows = []
+     for student in Student.objects.select_related('user').order_by('user__last_name'):
+         total, paid, balance = fee_summary(student)
+         rows.append({
+             'student': student, 'class': student.current_class or '—',
+-            'attendance': attendance_pct(student), 'total': total, 'paid': paid, 'balance': balance,
++            'attendance': attendance_pct(student) if show_attendance else None,
++            'total': total, 'paid': paid, 'balance': balance,
+         })
+     flt = request.GET.get('filter', '')
+     if flt == 'owing':
+@@ -1528,12 +1642,14 @@ def reports(request):
+         response = HttpResponse(content_type='text/csv')
+         response['Content-Disposition'] = 'attachment; filename="balances.csv"'
+         w = csv.writer(response)
+-        w.writerow(['Student', 'Admission No.', 'Class', 'Attendance %', 'Fees', 'Paid', 'Balance'])
++        w.writerow(['Student', 'Admission No.', 'Class'] + (['Attendance %'] if show_attendance else [])
++                   + ['Fees', 'Paid', 'Balance'])
+         for r in rows:
+-            w.writerow([r['student'].user.display_name, r['student'].admission_number, r['class'],
+-                        r['attendance'] if r['attendance'] is not None else '', r['total'], r['paid'], r['balance']])
++            att = [r['attendance'] if r['attendance'] is not None else ''] if show_attendance else []
++            w.writerow([r['student'].user.display_name, r['student'].admission_number, r['class']] + att
++                       + [r['total'], r['paid'], r['balance']])
+         return response
+-    return render(request, 'reports.html', {'rows': rows, 'filter': flt})
++    return render(request, 'reports.html', {'rows': rows, 'filter': flt, 'show_attendance': show_attendance})
+ 
+ 
+ @login_required
+diff --git a/static/css/style.css b/static/css/style.css
+index d130d2d..e345683 100644
+--- a/static/css/style.css
++++ b/static/css/style.css
+@@ -726,3 +726,102 @@ label.plan-card { cursor: pointer; }
+   .role-card { padding: 12px 14px; }
+   .role-icon { width: 40px; height: 40px; }
+ }
++
++/* ── Attendance: history, entries and corrections ───────── */
++.card.flush > .list { padding: 14px 22px 8px; }
++.trail { display: inline-flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 11.5px; color: var(--faint); text-decoration: none; }
++.trail:hover, .trail:focus-visible { color: var(--ink); text-decoration: underline; }
++.att-reason { padding: 16px 22px 0; max-width: 560px; }
++.att-totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
++.att-totals.wide { grid-template-columns: repeat(5, 1fr); }
++.att-totals > * { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px;
++  background: var(--surface); box-shadow: var(--shadow); color: var(--ink); text-decoration: none; min-width: 0; }
++.att-aside .att-totals > *, aside .att-totals > * { background: #F6F5F1; box-shadow: none; }
++.att-totals strong { font: 600 22px var(--serif); }
++.att-totals span { font-size: 12px; color: var(--muted); }
++.att-totals .red strong { color: var(--red); }
++.att-totals .gold strong { color: #7A5E0C; }
++.att-totals .blue strong { color: var(--blue); }
++.att-totals a:hover { outline: 2px solid var(--ink-soft); }
++.att-pending { display: flex; gap: 12px; align-items: center; color: var(--text); text-decoration: none; }
++.att-pending:hover { box-shadow: var(--shadow-lg); }
++.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; margin: 0; }
++.facts dt { font-size: 12px; color: var(--muted); }
++.facts dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
++.timeline > li { align-items: flex-start; }
++.timeline .grow { display: flex; flex-direction: column; gap: 2px; }
++fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
++legend.label { font-weight: 600; font-size: 13px; margin-bottom: 6px; padding: 0; }
++.corr-row { display: flex; gap: 16px; align-items: flex-start; padding: 16px 22px; border-top: 1px solid var(--line); }
++.corr-row:first-of-type { border-top: 0; }
++.corr-row .grow { flex: 1; min-width: 0; }
++.corr-actions { display: flex; flex-direction: column; gap: 8px; width: 260px; flex: none; }
++.corr-actions .form-actions { margin: 0; display: flex; gap: 8px; }
++.filters { display: flex; flex-direction: column; gap: 14px; }
++.filter-fields { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
++.filter-fields label { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 150px; flex: 1 1 150px; }
++.filter-fields .btn { flex: none; }
++.pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--line); }
++@media (max-width: 720px) {
++  .att-totals, .att-totals.wide { grid-template-columns: repeat(2, 1fr); }
++  .att-totals.wide > :first-child { grid-column: 1 / -1; }
++  .facts { grid-template-columns: 1fr; }
++  .corr-row { flex-direction: column; }
++  .corr-actions { width: 100%; }
++  .filter-fields label { flex-basis: 100%; }
++  .filter-fields .btn { width: 100%; }
++  .att-reason { padding: 14px 16px 0; }
++}
++
++/* ── Sign-in: ScAdmin first, the school's own logo and name below ── */
++.auth-brand { display: flex; flex-direction: column; align-items: flex-start; gap: 18px; }
++.auth-wordmark { display: flex; align-items: center; gap: 12px; font: 600 32px/1 var(--serif); color: #fff; letter-spacing: -.01em; }
++.auth-mark { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; flex: none;
++  background: linear-gradient(145deg, #E2C35A, var(--gold)); color: var(--ink); font: 600 22px var(--serif); }
++.auth-school { display: flex; align-items: center; gap: 12px; max-width: 100%; padding: 8px 16px 8px 8px;
++  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; }
++.auth-school-logo { width: 44px; height: 44px; flex: none; border-radius: 10px; background: #fff; object-fit: contain; padding: 4px; }
++.auth-school-logo.initial { display: grid; place-items: center; padding: 0; color: var(--ink); font: 600 20px var(--serif); }
++.auth-school-name { display: flex; flex-direction: column; min-width: 0; color: #fff; font-weight: 600; font-size: 15px; line-height: 1.25; overflow-wrap: anywhere; }
++.auth-school-name small { font-weight: 500; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #9C99C2; }
++.auth-tag { color: #CFCDE6; font-size: 14px; }
++.step-label { font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); font-weight: 600; margin: 0 0 8px; }
++
++/* Step 1: compact account-type choice */
++.role-opt { position: relative; display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 14px 10px 10px;
++  background: var(--surface); border: 1.5px solid var(--line); border-radius: 14px; cursor: pointer; font-weight: 400;
++  transition: border-color .15s, box-shadow .15s, background .15s; }
++.role-list { gap: 8px; }
++.role-opt input { position: absolute; opacity: 0; pointer-events: none; }
++.role-opt .role-icon { width: 38px; height: 38px; border-radius: 10px; }
++.role-opt .role-text strong { font-size: 14.5px; }
++.role-opt .role-text small { font-size: 12.5px; }
++.role-opt:hover { border-color: #C9C6E0; }
++.role-tick { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; color: transparent; flex: none; }
++.role-opt:has(input:checked) { border-color: var(--ink); background: #FBFAFF; box-shadow: 0 0 0 3px var(--ink-soft); }
++.role-opt:has(input:checked) .role-icon { background: var(--ink); color: #fff; }
++.role-opt:has(input:checked) .role-tick { background: var(--ink); border-color: var(--ink); color: #fff; }
++.role-opt:has(input:focus-visible) { box-shadow: 0 0 0 3px rgba(30,27,75,.25); }
++.role-continue { margin-top: 18px; gap: 8px; }
++.role-continue[disabled] { opacity: .45; cursor: not-allowed; box-shadow: none; }
++
++@media (max-width: 720px) {
++  .auth-art { padding: 22px 20px 20px; }
++  .auth-art .auth-claim, .auth-art .auth-trust { display: none; }
++  .auth-brand { gap: 14px; }
++  .auth-wordmark { font-size: 26px; }
++  .auth-mark { width: 36px; height: 36px; font-size: 19px; border-radius: 10px; }
++  .auth-school-logo { width: 38px; height: 38px; }
++  .auth-form { padding: 24px 18px 32px; }
++  .auth-card h1 { font-size: 27px; }
++  .auth-card .lead { margin-bottom: 18px; }
++}
++
++/* School logo preview */
++.preview-crest { width: 52px; height: 52px; display: grid; place-items: center; color: var(--ink); font: 600 22px var(--serif); }
++.preview-crest img[hidden] { display: none; }
++[data-logo-note].error { color: var(--red); }
++.card > .card-title { margin-bottom: 12px; }
++form.card > .form-field + .form-field, form.card > fieldset.form-field + .form-field { margin-top: 14px; }
++.form-control.form-color { width: 64px; height: 40px; padding: 4px; cursor: pointer; }
++.facts .full { grid-column: 1 / -1; }
+diff --git a/static/js/app.js b/static/js/app.js
+index af97410..4813e6c 100644
+--- a/static/js/app.js
++++ b/static/js/app.js
+@@ -20,6 +20,39 @@ document.addEventListener('DOMContentLoaded', function () {
+     });
+   });
+ 
++  // Sign-in step 1: "Continue" wakes up once an account type is chosen
++  document.querySelectorAll('[data-role-form]').forEach(function (form) {
++    var btn = form.querySelector('[data-role-continue]');
++    if (!btn) return;
++    var sync = function () { btn.disabled = !form.querySelector('input[name="role"]:checked'); };
++    form.addEventListener('change', sync);
++    sync();
++  });
++
++  // School logo: preview the chosen picture before saving
++  document.querySelectorAll('[data-logo-input]').forEach(function (input) {
++    var img = document.querySelector('[data-logo-preview]');
++    var note = document.querySelector('[data-logo-note]');
++    input.addEventListener('change', function () {
++      var f = input.files && input.files[0];
++      if (!f) return;
++      var ok = ['image/png', 'image/jpeg', 'image/webp'].indexOf(f.type) !== -1;
++      if (!ok || f.size > 2 * 1024 * 1024) {
++        if (note) note.textContent = !ok ? 'Choose a PNG, JPG or WebP picture.' : 'That picture is over 2 MB. Choose a smaller one.';
++        if (note) note.classList.add('error');
++        input.value = '';
++        return;
++      }
++      if (note) { note.textContent = 'Preview: save to use this logo.'; note.classList.remove('error'); }
++      if (img) {
++        img.src = URL.createObjectURL(f);
++        img.hidden = false;
++        var initial = document.querySelector('[data-logo-initial]');
++        if (initial) initial.hidden = true;
++      }
++    });
++  });
++
+   // Attendance: "Mark all present" and live counters
+   var attForm = document.querySelector('[data-attendance]');
+   if (attForm) {

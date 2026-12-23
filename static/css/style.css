@@ -825,3 +825,28 @@ legend.label { font-weight: 600; font-size: 13px; margin-bottom: 6px; padding: 0
 form.card > .form-field + .form-field, form.card > fieldset.form-field + .form-field { margin-top: 14px; }
 .form-control.form-color { width: 64px; height: 40px; padding: 4px; cursor: pointer; }
 .facts .full { grid-column: 1 / -1; }
+
+/* ── Long forms in titled sections (pupil admission, staff) ── */
+.form-tabs { margin-bottom: 16px; }
+.form-lead { margin: -4px 0 18px; }
+.form-section + .form-section { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
+.form-section-title { display: flex; align-items: center; gap: 10px; font: 600 16px var(--serif, inherit); color: var(--ink); margin: 0 0 16px; }
+.form-section-title .n { width: 24px; height: 24px; border-radius: 99px; background: var(--ink-soft); color: var(--ink);
+  display: inline-grid; place-items: center; font: 700 12px var(--sans); }
+.id-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+.id-chip { background: var(--gold-soft); color: #5C470A; border-radius: 99px; padding: 6px 12px; font-size: 13px; }
+.id-chip strong { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em; }
+.choice-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.choice-list > div > label, .choice-list label { display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 11px; background: var(--surface); font-weight: 500; cursor: pointer; }
+.choice-list input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
+.choice-list label:has(input:checked) { border-color: var(--ink); background: var(--ink-soft); color: var(--ink); }
+.form-field:has(.choice-list) { grid-column: 1 / -1; }
+.name-preview { font-weight: 700; color: var(--ink); }
+
+/* Attendance: the reason box asks for attention once a saved status changes */
+.att-reason.needed { background: var(--gold-soft); border-radius: 12px; padding: 12px 14px; }
+.att-reason.needed label { color: #5C470A; }
+.att-reason.missing .form-control { border-color: var(--red); box-shadow: 0 0 0 4px rgba(180,40,30,.1); }
+.att-reason .field-error { display: none; }
+.att-reason.missing .field-error { display: block; }

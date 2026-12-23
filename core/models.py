@@ -611,6 +611,60 @@ class Attendance(TenantModel):
     def __str__(self):
         return f"{self.student} | {self.subject} | {self.date} — {self.status}"
 
+class AttendanceChange(TenantModel):
+    """One change to a saved attendance entry: what it was, what it became, who changed it,
+    when and why. Rows are only ever added, never edited, so history can't be quietly rewritten."""
+    KINDS = (('register', 'Morning register'), ('lesson', 'Lesson'))
+    kind       = models.CharField(max_length=10, choices=KINDS)
+    daily      = models.ForeignKey(DailyAttendance, on_delete=models.CASCADE, null=True, blank=True, related_name='changes')
+    lesson     = models.ForeignKey(Attendance, on_delete=models.CASCADE, null=True, blank=True, related_name='changes')
+    old_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
+    new_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
+    old_note   = models.CharField(max_length=120, blank=True)
+    new_note   = models.CharField(max_length=120, blank=True)
+    reason     = models.CharField(max_length=200, blank=True)
+    changed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='attendance_changes')
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-changed_at', '-pk']
+        constraints = [models.CheckConstraint(
+            name='attchange_one_entry',
+            condition=(models.Q(kind='register', daily__isnull=False, lesson__isnull=True)
+                       | models.Q(kind='lesson', lesson__isnull=False, daily__isnull=True)))]
+
+    def __str__(self):
+        return f"{self.get_old_status_display()} → {self.get_new_status_display()} ({self.changed_at:%d %b %Y})"
+
+
+class AttendanceCorrection(TenantModel):
+    """A teacher asking the school admin to correct an entry they can no longer edit."""
+    PENDING, APPROVED, DECLINED = 'pending', 'approved', 'declined'
+    STATES = ((PENDING, 'Waiting'), (APPROVED, 'Approved'), (DECLINED, 'Declined'))
+    kind             = models.CharField(max_length=10, choices=AttendanceChange.KINDS)
+    daily            = models.ForeignKey(DailyAttendance, on_delete=models.CASCADE, null=True, blank=True, related_name='corrections')
+    lesson           = models.ForeignKey(Attendance, on_delete=models.CASCADE, null=True, blank=True, related_name='corrections')
+    requested_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
+    reason           = models.CharField(max_length=200)
+    requested_by     = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='attendance_requests')
+    requested_at     = models.DateTimeField(auto_now_add=True)
+    state            = models.CharField(max_length=10, choices=STATES, default=PENDING)
+    reviewed_by      = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='attendance_reviews')
+    reviewed_at      = models.DateTimeField(null=True, blank=True)
+    review_note      = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ['-requested_at', '-pk']
+        constraints = [models.CheckConstraint(
+            name='attcorrection_one_entry',
+            condition=(models.Q(kind='register', daily__isnull=False, lesson__isnull=True)
+                       | models.Q(kind='lesson', lesson__isnull=False, daily__isnull=True)))]
+
+    @property
+    def record(self):
+        return self.daily if self.kind == 'register' else self.lesson
+
+
 
 # ── Grade ─────────────────────────────────────────────────
 class Grade(TenantModel):

@@ -1,0 +1,87 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Attendance history{% endblock %}
+{% block page_title %}Attendance history{% endblock %}
+{% block page_subtitle %}{{ start|date:"j M" }} – {{ end|date:"j M Y" }} · {% if kind == 'lesson' %}JHS lessons{% else %}Morning register{% endif %}{% if request.user.role == 'teacher' %} · your {% if kind == 'lesson' %}subjects{% else %}classes{% endif %}{% endif %}{% endblock %}
+{% block top_actions %}
+<a href="?{{ query }}&export=csv" class="btn btn-light">{% icon 'download' %} Download CSV</a>
+<a href="{% url 'attendance_home' %}" class="btn btn-light">{% icon 'back' %} Attendance</a>
+{% endblock %}
+{% block content %}
+<form method="get" class="card filters mb">
+  <div class="seg seg-lg" role="tablist" aria-label="Attendance type">
+    <a href="?kind=register&from={{ start|date:'Y-m-d' }}&to={{ end|date:'Y-m-d' }}" class="seg-link {% if kind == 'register' %}on{% endif %}">By class</a>
+    <a href="?kind=lesson&from={{ start|date:'Y-m-d' }}&to={{ end|date:'Y-m-d' }}" class="seg-link {% if kind == 'lesson' %}on{% endif %}">By subject</a>
+  </div>
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <div class="filter-fields">
+    {% if kind == 'register' %}
+    <label>Class<select name="class" class="form-control"><option value="">{% if request.user.role == 'admin' %}Whole school{% else %}All my classes{% endif %}</option>
+      {% for c in classes %}<option value="{{ c.pk }}" {% if picked == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></label>
+    {% else %}
+    <label>Subject<select name="subject" class="form-control"><option value="">{% if request.user.role == 'admin' %}All subjects{% else %}All my subjects{% endif %}</option>
+      {% for s in subjects %}<option value="{{ s.pk }}" {% if picked == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }} · {{ s.class_name }}</option>{% endfor %}</select></label>
+    {% endif %}
+    <label>From<input type="date" name="from" value="{{ start|date:'Y-m-d' }}" class="form-control"></label>
+    <label>To<input type="date" name="to" value="{{ end|date:'Y-m-d' }}" class="form-control"></label>
+    <label>Status<select name="status" class="form-control"><option value="">Any</option>
+      {% for v, l in statuses %}<option value="{{ v }}" {% if v == status %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>
+    <button class="btn btn-primary">{% icon 'search' 'i-sm' %} Show</button>
+  </div>
+</form>
+
+<div class="att-totals wide mb">
+  <div><strong>{{ all_count }}</strong><span>Entries</span></div>
+  <div><strong>{{ totals.present }}</strong><span>Present</span></div>
+  <div class="red"><strong>{{ totals.absent }}</strong><span>Absent</span></div>
+  <div class="gold"><strong>{{ totals.late }}</strong><span>Late</span></div>
+  <div class="blue"><strong>{{ totals.excused }}</strong><span>Excused</span></div>
+</div>
+
+{% if summary %}
+<section class="card flush mb">
+  <div class="card-head pad"><span class="card-title">By class</span></div>
+  <table class="table stack-sm">
+    <thead><tr><th>Class</th><th>Days taken</th><th>In school</th><th>Absent</th><th>Late</th><th>Excused</th></tr></thead>
+    <tbody>
+      {% for row in summary %}
+      <tr><td><a class="link" href="?kind=register&class={{ row.klass.pk }}&from={{ start|date:'Y-m-d' }}&to={{ end|date:'Y-m-d' }}">{{ row.klass.name }}</a></td>
+        {% if row.st %}
+        <td data-label="Days taken">{{ row.st.days }}</td>
+        <td data-label="In school"><span class="badge {{ row.st.pct|pct_class }}">{{ row.st.pct }}%</span></td>
+        <td data-label="Absent">{{ row.st.absent }}</td><td data-label="Late">{{ row.st.late }}</td><td data-label="Excused">{{ row.st.excused }}</td>
+        {% else %}<td colspan="5" class="faint" data-label="">No register taken</td>{% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="card flush">
+  <table class="table stack-sm">
+    <thead><tr><th>Date</th><th>{% if kind == 'register' %}Pupil{% else %}Student{% endif %}</th><th>{% if kind == 'register' %}Class{% else %}Subject{% endif %}</th><th>Status</th><th>Recorded</th><th>Last edited</th></tr></thead>
+    <tbody>
+      {% for a in page %}
+      <tr>
+        <td data-label="Date">{{ a.date|date:"D j M" }}</td>
+        <td data-label="Name"><a class="link" href="{% url 'attendance_entry' kind a.pk %}">{{ a.student.user.display_name }}</a></td>
+        <td data-label="{% if kind == 'register' %}Class{% else %}Subject{% endif %}">{% if kind == 'register' %}{{ a.class_name }}{% else %}{{ a.subject.name }} · {{ a.subject.class_name }}{% endif %}</td>
+        <td data-label="Status"><span class="badge {% if a.status == 'present' %}green{% elif a.status == 'absent' %}red{% elif a.status == 'late' %}gold{% else %}blue{% endif %}">{{ a.get_status_display }}</span>{% if a.note %} <span class="faint small">{{ a.note }}</span>{% endif %}</td>
+        <td data-label="Recorded" class="small">{{ a.recorded_by.display_name|default:"—" }}{% if a.recorded_at %}<br><span class="faint">{{ a.recorded_at|date:"j M H:i" }}</span>{% endif %}</td>
+        <td data-label="Last edited" class="small">{% if a.n_changes %}{{ a.marked_by.display_name|default:"—" }}<br><span class="faint">{{ a.marked_at|date:"j M H:i" }} · {{ a.n_changes }} change{{ a.n_changes|pluralize }}</span>{% else %}<span class="faint">Not edited</span>{% endif %}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="6" class="empty">{% icon 'calendar' %}No attendance for these dates.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if page.has_other_pages %}
+  <div class="pager pad">
+    {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?{{ query }}&page={{ page.previous_page_number }}">{% icon 'back' 'i-sm' %} Newer</a>{% endif %}
+    <span class="muted small">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="btn btn-light btn-sm" href="?{{ query }}&page={{ page.next_page_number }}">Older {% icon 'arrow' 'i-sm' %}</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

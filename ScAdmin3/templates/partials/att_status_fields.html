@@ -1,0 +1,9 @@
+<fieldset class="form-field plain">
+  <legend class="label">Status</legend>
+  <div class="seg" role="radiogroup" aria-label="Status">
+    {% for value, label in statuses %}
+    <input type="radio" id="st-{{ value }}" name="status" value="{{ value }}" {% if value == rec.status %}checked{% endif %} required>
+    <label for="st-{{ value }}" class="{{ value }}"><span class="full">{{ label }}</span><span class="short">{{ label|first }}</span></label>
+    {% endfor %}
+  </div>
+</fieldset>

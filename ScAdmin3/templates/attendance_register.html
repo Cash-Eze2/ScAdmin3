@@ -63,6 +63,13 @@
     </table>
     </fieldset>
     {% if rows and can_edit and not future %}
+    {% if already_marked %}
+    <div class="att-reason {% if reason_missing %}needed missing{% endif %}" data-att-reason>
+      <label for="reason">Reason for changes <span class="faint">(needed if you change a status)</span></label>
+      <input type="text" id="reason" name="reason" value="{{ reason }}" maxlength="200" class="form-control" placeholder="e.g. Arrived after the register was taken" autocomplete="off">
+      <small class="field-error">You changed a status that was already saved. Say why, then save again.</small>
+    </div>
+    {% endif %}
     <div class="sticky-bar att-bar">
       {% if mode == 'class' %}
       <label class="check-inline"><input type="checkbox" name="notify_parents" class="form-check-input" checked> Message parents about absences</label>

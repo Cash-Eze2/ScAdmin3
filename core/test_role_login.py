@@ -309,3 +309,56 @@ class SessionTests(RoleLoginBase):
         self.sign_in('teacher', 'teach')
         self.client.get('/teacher-dashboard/')
         self.assertEqual(self.client.session.get_expiry_age(), SchoolSettings.load().session_timeout_minutes * 60)
+
+
+class FreshStylesOnEverySchoolAddressTests(RoleLoginBase):
+    """Each school address keeps its own browser copy of style.css. The links carry a
+    fingerprint of the files, so a school opened before an update still gets the new styles."""
+
+    def setUp(self):
+        super().setUp()
+        from .platform_views import create_school
+        create_school({'school': {'name': 'Ridoana School Complex', 'slug': 'ridoana-school-complex', 'levels': ['jhs']},
+                       'plan': {'plan': Plan.objects.first().pk, 'billing_cycle': 'term'}},
+                      {'username': 'ridadmin', 'email': 'r@ridoana.edu', 'first_name': 'R', 'last_name': 'A',
+                       'password1': 'ridoana-pass-1'})
+
+    def picker(self, slug):
+        res = self.client.get('/', HTTP_HOST=f'{slug}.localhost')
+        self.assertEqual(res.status_code, 200)
+        return res.content.decode()
+
+    def test_signed_up_school_gets_the_same_picker(self):
+        html = self.picker('ridoana-school-complex')
+        self.assertIn('Ridoana School Complex', html)
+        self.assertEqual(html.count('class="role-opt"'), len(SIGN_IN_ROLES))
+        self.assertIn('role-continue', html)
+
+    def test_style_and_script_links_carry_one_fingerprint(self):
+        from .context_processors import asset_version
+        v = asset_version()
+        self.assertRegex(v, r'^[0-9a-f]{10}$')
+        for slug in ('ridoana-school-complex', 'bravo'):
+            html = self.picker(slug)
+            self.assertRegex(html, rf'css/style\.css\?v={v}"')
+            self.assertRegex(html, rf'js/app\.js\?v={v}"')
+
+    def test_fingerprint_changes_when_the_styles_change(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from . import context_processors as cp
+        with tempfile.TemporaryDirectory() as d:
+            css, js = os.path.join(d, 'style.css'), os.path.join(d, 'app.js')
+            for p, body in ((css, 'a{}'), (js, '1')):
+                with open(p, 'w') as fh:
+                    fh.write(body)
+            found = {'css/style.css': css, 'js/app.js': js}
+            with mock.patch('django.contrib.staticfiles.finders.find', side_effect=found.get):
+                cp._asset_cache.clear()
+                before = cp.asset_version()
+                with open(css, 'w') as fh:
+                    fh.write('a{color:red}')
+                os.utime(css, (1, 1))
+                self.assertNotEqual(cp.asset_version(), before)
+        cp._asset_cache.clear()

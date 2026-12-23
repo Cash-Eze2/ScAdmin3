@@ -1,0 +1,83 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Attendance entry · {{ rec.student.user.display_name }}{% endblock %}
+{% block page_title %}{{ rec.student.user.display_name }}{% endblock %}
+{% block page_subtitle %}{% if kind == 'register' %}Morning register · {{ rec.class_name }}{% else %}{{ rec.subject.name }} lesson · {{ rec.subject.class_name }}{% endif %} · {{ rec.date|date:"D j M Y" }}{% endblock %}
+{% block top_actions %}<a href="{{ back_url }}" class="btn btn-light">{% icon 'back' %} Back to the {% if kind == 'register' %}register{% else %}lesson{% endif %}</a>{% endblock %}
+{% block content %}
+<section class="grid grid-wide">
+  <div class="stack">
+    <div class="card">
+      <div class="card-head"><span class="card-title">Entry</span>
+        <span class="badge {% if rec.status == 'present' %}green{% elif rec.status == 'absent' %}red{% elif rec.status == 'late' %}gold{% else %}blue{% endif %}" style="margin-left:auto">{{ rec.get_status_display }}</span></div>
+      <dl class="facts">
+        <div><dt>Recorded by</dt><dd>{{ rec.recorded_by.display_name|default:"Not known (taken before history was kept)" }}</dd></div>
+        <div><dt>Recorded at</dt><dd>{% if rec.recorded_at %}{{ rec.recorded_at|date:"j M Y, H:i" }}{% else %}Not known{% endif %}</dd></div>
+        {% if changes %}
+        <div><dt>Last edited by</dt><dd>{{ rec.marked_by.display_name|default:"—" }}</dd></div>
+        <div><dt>Last edited at</dt><dd>{{ rec.marked_at|date:"j M Y, H:i" }}</dd></div>
+        {% else %}<div class="full"><dt>Changes</dt><dd>None since it was recorded</dd></div>{% endif %}
+        {% if rec.note %}<div><dt>Note</dt><dd>{{ rec.note }}</dd></div>{% endif %}
+        {% if rec.correction_reason %}<div><dt>Reason for last correction</dt><dd>{{ rec.correction_reason }}</dd></div>{% endif %}
+      </dl>
+    </div>
+
+    <div class="card flush">
+      <div class="card-head pad"><span class="card-title">History</span></div>
+      <ul class="list timeline">
+        {% for c in changes %}
+        <li><span class="grow"><span class="title">{{ c.get_old_status_display }} → {{ c.get_new_status_display }}{% if c.old_note != c.new_note %} · note changed{% endif %}</span>
+          <span class="muted small">{{ c.changed_by.display_name|default:"Someone" }} · {{ c.changed_at|date:"j M Y, H:i" }}{% if c.reason %} · “{{ c.reason }}”{% endif %}</span></span></li>
+        {% endfor %}
+        <li><span class="grow"><span class="title">Recorded</span>
+          <span class="muted small">{{ rec.recorded_by.display_name|default:"Not known" }}{% if rec.recorded_at %} · {{ rec.recorded_at|date:"j M Y, H:i" }}{% endif %}</span></span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="stack">
+    {% if can_edit %}
+    <form method="post" class="card">{% csrf_token %}
+      <input type="hidden" name="action" value="correct">
+      <div class="card-title">Correct this entry</div>
+      <p class="muted small">The current entry is kept in the history.</p>
+      {% include "partials/att_status_fields.html" %}
+      <div class="form-field"><label for="note">Note</label>
+        <input id="note" name="note" class="form-control" maxlength="120" value="{{ rec.note }}"></div>
+      <div class="form-field"><label for="reason">Reason for the correction</label>
+        <input id="reason" name="reason" class="form-control" maxlength="200" required placeholder="e.g. Parent sent a sick note"></div>
+      <div class="form-actions"><button class="btn btn-primary">{% icon 'check' %} Save correction</button></div>
+    </form>
+    {% elif my_pending %}
+    <div class="card">
+      <div class="card-title">Correction requested</div>
+      <p>You asked for <strong>{{ my_pending.get_requested_status_display }}</strong> on {{ my_pending.requested_at|date:"j M, H:i" }}: “{{ my_pending.reason }}”.</p>
+      <p class="muted small">The school admin will approve or decline it. You'll see the result here and under Corrections.</p>
+    </div>
+    {% else %}
+    <form method="post" class="card">{% csrf_token %}
+      <input type="hidden" name="action" value="request">
+      <div class="card-title">Ask for a correction</div>
+      <p class="muted small">Earlier days are corrected by the school admin. Say what the entry should be and why.</p>
+      {% include "partials/att_status_fields.html" %}
+      <div class="form-field"><label for="reason">Reason</label>
+        <input id="reason" name="reason" class="form-control" maxlength="200" required placeholder="e.g. She arrived at 8:20, so she was late, not absent"></div>
+      <div class="form-actions"><button class="btn btn-primary">{% icon 'send' %} Send request</button></div>
+    </form>
+    {% endif %}
+
+    {% if requests %}
+    <div class="card flush">
+      <div class="card-head pad"><span class="card-title">Correction requests</span></div>
+      <ul class="list">
+        {% for r in requests %}
+        <li><span class="grow"><span class="title">{{ r.get_requested_status_display }} · {{ r.requested_by.display_name|default:"A teacher" }}</span>
+          <span class="muted small">“{{ r.reason }}”{% if r.review_note %} · Admin: “{{ r.review_note }}”{% endif %}</span></span>
+          <span class="badge {% if r.state == 'approved' %}green{% elif r.state == 'declined' %}red{% else %}gold{% endif %}">{{ r.get_state_display }}</span></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

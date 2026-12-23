@@ -150,12 +150,39 @@ def _bottom_nav(user, groups):
     return [i for name in wanted for i in items if i[0] == name]
 
 
+_ASSETS = ('css/style.css', 'js/app.js')
+_asset_cache = {}
+
+
+def asset_version():
+    """A short fingerprint of the stylesheet and script, added to their links as ?v=...
+
+    Every school has its own address, and browsers keep a separate copy of
+    style.css for each one. Without this, a school address you had opened
+    before an update could keep showing the old styles. When either file
+    changes, the link changes, so every browser fetches the new file.
+    """
+    import hashlib
+    import os
+    from django.contrib.staticfiles import finders
+    paths = [finders.find(name) for name in _ASSETS]
+    key = tuple((p, os.path.getmtime(p)) if p and os.path.exists(p) else (p, None) for p in paths)
+    if _asset_cache.get('key') != key:
+        digest = hashlib.sha256()
+        for p, _ in key:
+            if p and os.path.exists(p):
+                with open(p, 'rb') as fh:
+                    digest.update(fh.read())
+        _asset_cache.update(key=key, value=digest.hexdigest()[:10])
+    return _asset_cache['value']
+
+
 def app_context(request):
     user = getattr(request, 'user', None)
     tenant = getattr(request, 'school', None)
     school = SchoolSettings.load()
     ctx = {'school': school, 'tenant': tenant, 'currency_symbol': CURRENCY_SYMBOLS['GHS'],
-           'platform_domain': settings.PLATFORM_DOMAIN,
+           'platform_domain': settings.PLATFORM_DOMAIN, 'asset_version': asset_version(),
            # What the school's plan includes, for hiding links: {% if 'homework' in plan_features %}
            'plan_features': tenant.plan.features if tenant else [f for f, _, _ in PLAN_FEATURES]}
     if not (user and user.is_authenticated):

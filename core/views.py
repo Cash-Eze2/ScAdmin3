@@ -6,6 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Avg, Count, Q, Sum
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -16,9 +17,10 @@ from .models import (
     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeePayment, FeeStructure, Timetable, AcademicSession, SchoolSettings, AuditLog,
     IdentityVerification, Announcement, Assignment, Submission, Message, School,
+    AttendanceChange, AttendanceCorrection,
 )
 from .forms import (
-    StudentForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
+    StudentForm, AdmissionForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
     FeeStructureForm, FeePaymentForm, TimetableForm, AcademicSessionForm, ProfileForm,
     SchoolSettingsForm, IdentityForm, RejectForm, AnnouncementForm, AssignmentForm,
     SubmissionForm, MessageForm, MessageEditForm,
@@ -247,6 +249,10 @@ def admin_dashboard(request):
         attention.append(('shield', f"{reviews} Ghana Card check(s) need your review", 'identity_queue', None))
     if registers_missing and today.weekday() < 5:
         attention.append(('check', f"{len(registers_missing)} class register(s) not taken yet today", 'attendance_home', None))
+    corrections = AttendanceCorrection.objects.filter(state=AttendanceCorrection.PENDING).count()
+    if corrections:
+        attention.append(('alert', f"{corrections} attendance correction request{'s' if corrections != 1 else ''} to review",
+                          'attendance_corrections', None))
     if chronic:
         attention.append(('alert', f"{chronic} student(s) absent 3+ days in the last 2 weeks", 'reports', None))
     if fees['owing_count']:
@@ -426,21 +432,22 @@ PERSON = {'delete_user': True, 'person': True}
 RECORDS = {
     'students': {
         **PERSON, 'model': Student, 'form': StudentForm, 'title': 'Students', 'singular': 'student',
-        'columns': [('Name', 'user.display_name'), ('Admission No.', 'admission_number'),
+        'columns': [('Name', 'user.display_name'), ('Admission No.', 'admission_number'), ('Student ID', 'student_id'),
                     ('Class', 'current_class'), ('Guardian', 'guardian_name'), ('Guardian phone', 'guardian_phone')],
-        'search': ['user__first_name', 'user__last_name', 'user__username', 'admission_number'],
+        'search': ['user__first_name', 'user__last_name', 'user__username', 'admission_number', 'student_id',
+                   'guardian_name', 'guardian_phone'],
         'order': ['user__last_name', 'user__first_name'], 'class_filter': 'enrollment__class_name',
     },
     'teachers': {
         **PERSON, 'model': Teacher, 'form': TeacherForm, 'title': 'Teachers', 'singular': 'teacher',
-        'columns': [('Name', 'user.display_name'), ('Employee ID', 'employee_id'),
+        'columns': [('Name', 'user.display_name'), ('Staff ID', 'employee_id'),
                     ('Qualification', 'qualification'), ('Phone', 'user.phone_number')],
         'search': ['user__first_name', 'user__last_name', 'user__username', 'employee_id'],
         'order': ['user__last_name', 'user__first_name'], 'show_id': True,
     },
     'accountants': {
         **PERSON, 'model': Accountant, 'form': AccountantForm, 'title': 'Accountants', 'singular': 'accountant',
-        'columns': [('Name', 'user.display_name'), ('Employee ID', 'employee_id'), ('Phone', 'user.phone_number')],
+        'columns': [('Name', 'user.display_name'), ('Staff ID', 'employee_id'), ('Phone', 'user.phone_number')],
         'search': ['user__first_name', 'user__last_name', 'employee_id'],
         'order': ['user__last_name'], 'show_id': True,
     },
@@ -546,25 +553,66 @@ def record_list(request, kind):
     })
 
 
+def saved_message(kind, obj, form, pk):
+    """What to tell the admin after a save, including any numbers ScAdmin made."""
+    if kind in ('students', 'enrollments') and isinstance(obj, Student):
+        klass = form.cleaned_data.get('class_name')
+        where = f" and enrolled in {klass}" if klass else ''
+        return (f"{obj.user.display_name} {'saved' if pk else 'admitted'}{where}. "
+                f"Admission No. {obj.admission_number} · Student ID {obj.student_id} · "
+                f"Username {obj.user.username}")
+    if kind in ('teachers', 'accountants'):
+        return f"{obj.user.display_name} saved. Staff ID {obj.employee_id} · Username {obj.user.username}"
+    if kind == 'subjects' and len(getattr(form, 'created', [])) > 1:
+        return f"{len(form.created)} subjects added: " + ', '.join(f"{s.class_name} ({s.code})" for s in form.created)
+    if kind == 'subjects':
+        return f"Subject saved. Code {obj.code}."
+    if kind == 'classes':
+        return f"{obj.name} saved."
+    return f"{RECORDS[kind]['singular'].capitalize()} saved."
+
+
 @login_required
 def record_form(request, kind, pk=None):
     cfg = get_record_config(request, kind)
     instance = get_object_or_404(cfg['model'], pk=pk) if pk else None
-    form = cfg['form'](request.POST or None, request.FILES or None, instance=instance)
+    form_cls, mode = cfg['form'], None
+    if kind == 'enrollments' and not pk:
+        # "Add enrollment" admits a new pupil by default; the other tab enrols one already in ScAdmin.
+        mode = 'existing' if (request.POST.get('mode') or request.GET.get('mode')) == 'existing' else 'new'
+        if mode == 'new':
+            form_cls = AdmissionForm
+    form = form_cls(request.POST or None, request.FILES or None, instance=instance)
     if kind == 'payments' and not pk and request.GET.get('student'):
+        form.initial['student'] = request.GET['student']
+    if kind == 'enrollments' and mode == 'existing' and request.GET.get('student'):
         form.initial['student'] = request.GET['student']
     if request.method == 'POST' and form.is_valid():
         if kind == 'payments' and not pk:
             form.instance.recorded_by = request.user
         obj = form.save()
-        audit(request, f"{'Edited' if pk else 'Added'} {cfg['singular']}", str(obj))
-        messages.success(request, f"{cfg['singular'].capitalize()} saved.")
+        label = 'Admitted student' if mode == 'new' else f"{'Edited' if pk else 'Added'} {cfg['singular']}"
+        audit(request, label, str(obj))
+        messages.success(request, saved_message(kind, obj, form, pk))
         if cfg.get('receipt') and not pk:
             return redirect('receipt', pk=obj.pk)
+        if request.POST.get('another'):
+            return redirect(request.get_full_path())
         return redirect('record_list', kind=kind)
+    if request.method == 'POST':
+        messages.error(request, 'Some details need fixing. Look for the messages in red below.')
+    title = f"{'Edit' if pk else 'Add'} {cfg['singular']}"
+    if mode:
+        title = 'Admit a new pupil' if mode == 'new' else 'Enrol an existing pupil'
+    ids = None
+    if pk and kind == 'students':
+        ids = [('Student ID', instance.student_id), ('Admission No.', instance.admission_number)]
+    elif pk and kind in ('teachers', 'accountants'):
+        ids = [('Staff ID', instance.employee_id)]
     return render(request, 'record_form.html', {
-        'form': form, 'title': f"{'Edit' if pk else 'Add'} {cfg['singular']}",
+        'form': form, 'title': title, 'kind': kind, 'mode': mode, 'ids': ids,
         'subtitle': cfg['title'], 'cancel_url': f"/manage/{kind}/",
+        'add_another': not pk and kind in ('students', 'enrollments', 'teachers', 'classes', 'subjects'),
     })
 
 
@@ -630,8 +678,74 @@ def can_mark_register(user, klass):
 
 
 def can_mark_lesson(user, subject):
-    """Only the subject's own teacher marks lesson attendance (admins can view it)."""
+    """The subject's own teacher marks lesson attendance. Admins can too, for example when the
+    teacher is away."""
+    if user.role == 'admin':
+        return True
     return user.role == 'teacher' and bool(subject.teacher_id) and subject.teacher.user_id == user.id
+
+
+def attendance_editable(user, day):
+    """Teachers keep today's attendance up to date. Earlier days are corrected by the school
+    admin, or by the admin approving a teacher's correction request. Nobody saves the future."""
+    today = timezone.localdate()
+    if day > today:
+        return False
+    return user.role == 'admin' or day == today
+
+
+def apply_attendance_change(record, kind, status, note, reason, user):
+    """Change a saved entry and keep a copy of what it was. Returns True if anything changed."""
+    if record.status == status and record.note == note:
+        return False
+    AttendanceChange.objects.create(
+        kind=kind, daily=record if kind == 'register' else None, lesson=record if kind == 'lesson' else None,
+        old_status=record.status, new_status=status, old_note=record.note, new_note=note,
+        reason=reason, changed_by=user)
+    if record.status != status:
+        record.correction_reason = reason
+    record.status, record.note, record.marked_by = status, note, user
+    record.save()
+    return True
+
+
+def save_attendance(request, kind, students, posted, existing, new_fields, reason):
+    """Save a whole register or lesson in one go. New entries record who took them; changed
+    entries keep their history. A changed status on an entry that was already saved needs a
+    reason, otherwise nothing is saved and None is returned."""
+    model = DailyAttendance if kind == 'register' else Attendance
+    if not reason and any(st.pk in existing and existing[st.pk].status != posted[st.pk][0] for st in students):
+        return None
+    created = changed = 0
+    now = timezone.now()
+    with transaction.atomic():
+        for st in students:
+            status, note = posted[st.pk]
+            rec = existing.get(st.pk)
+            if rec is None:
+                model.objects.create(**new_fields(st), status=status, note=note,
+                                     recorded_by=request.user, recorded_at=now, marked_by=request.user)
+                created += 1
+            elif kind == 'register' and rec.class_name_id != new_fields(st)['class_name'].pk:
+                rec.class_name = new_fields(st)['class_name']
+                apply_attendance_change(rec, kind, status, note, reason, request.user) or rec.save()
+                changed += 1
+            elif apply_attendance_change(rec, kind, status, note, reason, request.user):
+                changed += 1
+    return created, changed
+
+
+def register_rows(students, existing, posted=None, extra=None):
+    rows = []
+    for st in students:
+        rec = existing.get(st.pk)
+        status, note = (posted[st.pk] if posted else
+                        (rec.status, rec.note) if rec else ('present', ''))
+        row = {'student': st, 'status': status, 'note': note, 'rec': rec}
+        if extra:
+            row.update(extra(st, rec))
+        rows.append(row)
+    return rows
 
 
 def notify_parents_of_absence(request, student, klass, day, note=''):
@@ -700,9 +814,19 @@ def attendance_home(request):
             if group:
                 levels.append({'label': label, 'done': sum(1 for c in group if c.taken), 'total': len(group)})
 
+    # Admin's monitoring: everyone marked across the school that day, and requests to review.
+    totals = None
+    if user.role == 'admin':
+        totals = {k: 0 for k, _ in DailyAttendance.STATUS}
+        for row in DailyAttendance.objects.filter(date=day).values('status').annotate(n=Count('pk')):
+            totals[row['status']] = row['n']
+    pending = AttendanceCorrection.objects.filter(state=AttendanceCorrection.PENDING)
+    if user.role != 'admin':
+        pending = pending.filter(requested_by=user)
+
     return render(request, 'attendance_home.html', {
         'mode': mode, 'day': day, 'registers': registers, 'lessons': lessons, 'levels': levels,
-        'is_today': day == timezone.localdate(),
+        'is_today': day == timezone.localdate(), 'totals': totals, 'pending_count': pending.count(),
     })
 
 
@@ -714,44 +838,61 @@ def class_register(request, class_id):
         raise PermissionDenied
     day = parse_date(request.POST.get('date') or request.GET.get('date'))
     students = list(class_students(klass))
+    can_edit = attendance_editable(request.user, day)
+    existing = {a.student_id: a for a in DailyAttendance.objects.filter(student__in=students, date=day)
+                .select_related('recorded_by', 'marked_by').annotate(n_changes=Count('changes'))}
+    posted = None
 
     if request.method == 'POST':
         if day > timezone.localdate():
             messages.error(request, "You can't take a register for a future date.")
             return redirect(f"{request.path}?date={day}")
+        if not can_edit:
+            messages.error(request, "Registers from earlier days can only be corrected by the school admin. "
+                                    "Open a pupil's entry to request a correction.")
+            return redirect(f"{request.path}?date={day}")
         posted = read_register(request, students, DailyAttendance)
-        before = dict(DailyAttendance.objects.filter(class_name=klass, date=day).values_list('student_id', 'status'))
-        notify = request.POST.get('notify_parents') == 'on'
-        told = 0
-        for st in students:
-            status, note = posted[st.pk]
-            DailyAttendance.objects.update_or_create(
-                student=st, date=day,
-                defaults={'class_name': klass, 'status': status, 'note': note, 'marked_by': request.user})
-            if notify and status == 'absent' and before.get(st.pk) != 'absent':
-                told += notify_parents_of_absence(request, st, klass, day, note)
-        audit(request, 'Took class register', f"{klass} · {day} · {sum(1 for v in posted.values() if v[0] == 'absent')} absent")
-        msg = f"Register saved for {klass} on {day:%a %d %b}."
-        if told:
-            msg += f" {told} parent{'s' if told != 1 else ''} told about absences."
-        messages.success(request, msg)
-        return redirect(f"{request.path}?date={day}")
+        reason = request.POST.get('reason', '').strip()[:200]
+        before = {pk: rec.status for pk, rec in existing.items()}
+        result = save_attendance(request, 'register', students, posted, existing,
+                                 lambda st: {'student': st, 'date': day, 'class_name': klass}, reason)
+        if result is None:
+            messages.error(request, "Nothing was saved yet. This register was already taken, so add a reason "
+                                    "for the changes in the box at the bottom, then save again.")
+        else:
+            created, changed = result
+            told = 0
+            if request.POST.get('notify_parents') == 'on':
+                for st in students:
+                    status, note = posted[st.pk]
+                    if status == 'absent' and before.get(st.pk) != 'absent':
+                        told += notify_parents_of_absence(request, st, klass, day, note)
+            absent = sum(1 for v in posted.values() if v[0] == 'absent')
+            audit(request, 'Took class register' if not existing else 'Changed class register',
+                  f"{klass} · {day} · {absent} absent · {changed} changed" + (f" · {reason}" if reason else ''))
+            msg = (f"Register saved for {klass} on {day:%a %d %b}." if created or not changed
+                   else f"{changed} change{'s' if changed != 1 else ''} saved for {klass} on {day:%a %d %b}.")
+            if existing and not created and not changed:
+                msg = "Nothing changed, so there was nothing to save."
+            if told:
+                msg += f" {told} parent{'s' if told != 1 else ''} told about absences."
+            messages.success(request, msg)
+            return redirect(f"{request.path}?date={day}")
 
-    existing = {a.student_id: a for a in DailyAttendance.objects.filter(class_name=klass, date=day)}
     recent_days = school_days(5, day - timedelta(days=1))
     history = {}
     for a in DailyAttendance.objects.filter(student__in=students, date__in=recent_days):
         history.setdefault(a.student_id, {})[a.date] = a.status
-    rows = []
-    for st in students:
-        rec = existing.get(st.pk)
-        rows.append({'student': st, 'status': rec.status if rec else 'present', 'note': rec.note if rec else '',
-                     'recent': [history.get(st.pk, {}).get(d) for d in recent_days]})
+    rows = register_rows(students, existing, posted,
+                         lambda st, rec: {'recent': [history.get(st.pk, {}).get(d) for d in recent_days]})
     counts = {k: sum(1 for r in rows if r['status'] == k) for k, _ in DailyAttendance.STATUS}
     return render(request, 'attendance_register.html', {
         'klass': klass, 'rows': rows, 'date': day.isoformat(), 'day': day, 'already_marked': bool(existing),
-        'statuses': DailyAttendance.STATUS, 'counts': counts, 'mode': 'class',
-        'future': day > timezone.localdate(), 'can_edit': True,
+        'statuses': DailyAttendance.STATUS, 'counts': counts, 'mode': 'class', 'kind': 'register',
+        'future': day > timezone.localdate(), 'can_edit': can_edit,
+        'locked': not can_edit and day <= timezone.localdate(),
+        'reason': request.POST.get('reason', '') if posted else '',
+        'reason_missing': bool(posted) and request.method == 'POST' and not request.POST.get('reason', '').strip(),
     })
 
 
@@ -760,55 +901,70 @@ def mark_attendance(request, subject_id):
     """Lesson attendance for one JHS subject. Absent-at-register students start as absent."""
     subject = get_object_or_404(Subject.objects.select_related('class_name', 'teacher__user'), pk=subject_id)
     user = request.user
-    if user.role == 'teacher' and not can_mark_lesson(user, subject):
+    if not can_mark_lesson(user, subject):
         raise PermissionDenied
     if not subject.class_name.is_jhs:
         messages.info(request, f"{subject.class_name} takes one daily register instead of lesson attendance.")
         if can_mark_register(user, subject.class_name):
             return redirect('class_register', subject.class_name_id)
         return redirect('attendance_home')
-    can_edit = can_mark_lesson(user, subject)
     day = parse_date(request.POST.get('date') or request.GET.get('date'))
+    can_edit = attendance_editable(user, day)
     students = list(class_students(subject.class_name))
+    existing = {a.student_id: a for a in Attendance.objects.filter(subject=subject, date=day)
+                .select_related('recorded_by', 'marked_by').annotate(n_changes=Count('changes'))}
+    posted = None
 
     if request.method == 'POST':
-        if not can_edit:
-            raise PermissionDenied
         if day > timezone.localdate():
             messages.error(request, "You can't take attendance for a future date.")
             return redirect(f"{request.path}?date={day}")
+        if not can_edit:
+            messages.error(request, "Lessons from earlier days can only be corrected by the school admin. "
+                                    "Open a student's entry to request a correction.")
+            return redirect(f"{request.path}?date={day}")
         posted = read_register(request, students, Attendance)
-        for st in students:
-            status, note = posted[st.pk]
-            Attendance.objects.update_or_create(
-                student=st, subject=subject, date=day,
-                defaults={'status': status, 'note': note, 'marked_by': user})
-        audit(request, 'Saved lesson attendance', f"{subject} · {day}")
-        messages.success(request, f"Lesson attendance saved for {day:%a %d %b}.")
-        return redirect(f"{request.path}?date={day}")
-
-    existing = {a.student_id: a for a in Attendance.objects.filter(subject=subject, date=day)}
-    morning = dict(DailyAttendance.objects.filter(student__in=students, date=day).values_list('student_id', 'status'))
-    rows, premarked = [], 0
-    for st in students:
-        rec = existing.get(st.pk)
-        am = morning.get(st.pk)
-        if rec:
-            status = rec.status
-        elif am in ('absent', 'excused'):
-            status, premarked = am, premarked + 1
+        reason = request.POST.get('reason', '').strip()[:200]
+        result = save_attendance(request, 'lesson', students, posted, existing,
+                                 lambda st: {'student': st, 'subject': subject, 'date': day}, reason)
+        if result is None:
+            messages.error(request, "Nothing was saved yet. This lesson was already marked, so add a reason "
+                                    "for the changes in the box at the bottom, then save again.")
         else:
-            status = 'present'
-        rows.append({'student': st, 'status': status, 'note': rec.note if rec else '', 'morning': am,
-                     'skipped': am in ATTENDED and status == 'absent' and bool(rec)})
+            created, changed = result
+            audit(request, 'Saved lesson attendance' if not existing else 'Changed lesson attendance',
+                  f"{subject} · {day} · {changed} changed" + (f" · {reason}" if reason else ''))
+            if existing and not created and not changed:
+                messages.success(request, "Nothing changed, so there was nothing to save.")
+            else:
+                messages.success(request, f"Lesson attendance saved for {day:%a %d %b}.")
+            return redirect(f"{request.path}?date={day}")
+
+    morning = dict(DailyAttendance.objects.filter(student__in=students, date=day).values_list('student_id', 'status'))
+    premarked = 0
+    if not existing and not posted:
+        posted = {}
+        for st in students:
+            am = morning.get(st.pk)
+            if am in ('absent', 'excused'):
+                posted[st.pk], premarked = (am, ''), premarked + 1
+            else:
+                posted[st.pk] = ('present', '')
+    rows = register_rows(students, existing, posted, lambda st, rec: {
+        'morning': morning.get(st.pk),
+        'skipped': morning.get(st.pk) in ATTENDED and bool(rec) and rec.status == 'absent'})
     counts = {k: sum(1 for r in rows if r['status'] == k) for k, _ in Attendance.STATUS}
     period = Timetable.objects.filter(subject=subject, day=day.strftime('%A').lower()).order_by('start_time').first()
     return render(request, 'attendance_register.html', {
         'subject': subject, 'klass': subject.class_name, 'rows': rows, 'date': day.isoformat(), 'day': day,
         'already_marked': bool(existing), 'statuses': Attendance.STATUS, 'counts': counts, 'mode': 'subject',
-        'morning_taken': bool(morning), 'premarked': premarked if not existing else 0, 'period': period,
+        'kind': 'lesson', 'morning_taken': bool(morning), 'premarked': premarked, 'period': period,
         'future': day > timezone.localdate(), 'can_edit': can_edit,
+        'locked': not can_edit and day <= timezone.localdate(),
+        'covering': user.role == 'admin' and not (subject.teacher_id and subject.teacher.user_id == user.id),
         'skipped': sum(1 for r in rows if r['skipped']),
+        'reason': request.POST.get('reason', '') if request.method == 'POST' else '',
+        'reason_missing': request.method == 'POST' and not request.POST.get('reason', '').strip(),
     })
 
 
@@ -1514,12 +1670,14 @@ def reset_two_factor(request, pk):
 # ══════════════════════════════════════════════════════════
 @role_required('admin', 'accountant')
 def reports(request):
+    show_attendance = request.user.role == 'admin'      # accountants work with fees only
     rows = []
     for student in Student.objects.select_related('user').order_by('user__last_name'):
         total, paid, balance = fee_summary(student)
         rows.append({
             'student': student, 'class': student.current_class or '—',
-            'attendance': attendance_pct(student), 'total': total, 'paid': paid, 'balance': balance,
+            'attendance': attendance_pct(student) if show_attendance else None,
+            'total': total, 'paid': paid, 'balance': balance,
         })
     flt = request.GET.get('filter', '')
     if flt == 'owing':
@@ -1528,12 +1686,14 @@ def reports(request):
         response = HttpResponse(content_type='text/csv')
         response['Content-Disposition'] = 'attachment; filename="balances.csv"'
         w = csv.writer(response)
-        w.writerow(['Student', 'Admission No.', 'Class', 'Attendance %', 'Fees', 'Paid', 'Balance'])
+        w.writerow(['Student', 'Admission No.', 'Class'] + (['Attendance %'] if show_attendance else [])
+                   + ['Fees', 'Paid', 'Balance'])
         for r in rows:
-            w.writerow([r['student'].user.display_name, r['student'].admission_number, r['class'],
-                        r['attendance'] if r['attendance'] is not None else '', r['total'], r['paid'], r['balance']])
+            att = [r['attendance'] if r['attendance'] is not None else ''] if show_attendance else []
+            w.writerow([r['student'].user.display_name, r['student'].admission_number, r['class']] + att
+                       + [r['total'], r['paid'], r['balance']])
         return response
-    return render(request, 'reports.html', {'rows': rows, 'filter': flt})
+    return render(request, 'reports.html', {'rows': rows, 'filter': flt, 'show_attendance': show_attendance})
 
 
 @login_required

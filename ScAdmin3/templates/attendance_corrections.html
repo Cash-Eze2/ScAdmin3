@@ -1,0 +1,48 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Attendance corrections{% endblock %}
+{% block page_title %}Attendance corrections{% endblock %}
+{% block page_subtitle %}{% if request.user.role == 'admin' %}Teachers' requests to fix entries from earlier days{% else %}Your requests to fix entries from earlier days{% endif %}{% endblock %}
+{% block top_actions %}<a href="{% url 'attendance_home' %}" class="btn btn-light">{% icon 'back' %} Attendance</a>{% endblock %}
+{% block content %}
+<section class="card flush">
+  <div class="card-head pad"><span class="card-title">Waiting</span>{% if pending %}<span class="badge gold" style="margin-left:auto">{{ pending|length }}</span>{% endif %}</div>
+  {% for r in pending %}{% with rec=r.record %}
+  <div class="corr-row">
+    <div class="grow">
+      <div class="title"><a class="link" href="{% url 'attendance_entry' r.kind rec.pk %}">{{ rec.student.user.display_name }}</a>
+        <span class="muted small">· {% if r.kind == 'register' %}{{ rec.class_name }} register{% else %}{{ rec.subject.name }}, {{ rec.subject.class_name }}{% endif %} · {{ rec.date|date:"D j M" }}</span></div>
+      <div class="small mt-sm"><span class="badge">{{ rec.get_status_display }}</span> → <span class="badge gold">{{ r.get_requested_status_display }}</span>
+        <span class="muted">· {{ r.requested_by.display_name|default:"A teacher" }}, {{ r.requested_at|date:"j M H:i" }}</span></div>
+      <div class="small mt-sm">“{{ r.reason }}”</div>
+    </div>
+    {% if request.user.role == 'admin' %}
+    <form method="post" class="corr-actions">{% csrf_token %}
+      <input type="hidden" name="pk" value="{{ r.pk }}">
+      <label class="sr-only" for="note{{ r.pk }}">Note to the teacher</label>
+      <input id="note{{ r.pk }}" name="review_note" class="form-control form-sm" maxlength="200" placeholder="Note (needed to decline)">
+      <div class="form-actions">
+        <button class="btn btn-sm btn-primary" name="action" value="approve">{% icon 'check' 'i-sm' %} Approve</button>
+        <button class="btn btn-sm btn-light" name="action" value="decline">{% icon 'x' 'i-sm' %} Decline</button>
+      </div>
+    </form>
+    {% else %}<span class="badge gold">Waiting</span>{% endif %}
+  </div>
+  {% endwith %}{% empty %}
+  <div class="empty">{% icon 'check' %}Nothing waiting.{% if request.user.role == 'teacher' %} To ask for a correction, open an entry from an earlier day's register.{% endif %}</div>
+  {% endfor %}
+</section>
+
+{% if done %}
+<section class="card flush mt">
+  <div class="card-head pad"><span class="card-title">Recently reviewed</span></div>
+  <ul class="list">
+    {% for r in done %}{% with rec=r.record %}
+    <li><span class="grow"><span class="title">{{ rec.student.user.display_name }} · {{ rec.date|date:"j M" }} · {{ r.get_requested_status_display }}</span>
+      <span class="muted small">{{ r.requested_by.display_name|default:"A teacher" }}: “{{ r.reason }}”{% if r.review_note %} · {{ r.reviewed_by.display_name }}: “{{ r.review_note }}”{% endif %}</span></span>
+      <span class="badge {% if r.state == 'approved' %}green{% else %}red{% endif %}">{{ r.get_state_display }}</span></li>
+    {% endwith %}{% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

@@ -730,6 +730,35 @@ class SignupTests(TestCase):
         self.assertContains(r, 'Start your free trial')
         self.assertContains(r, 'Standard')
 
+    def test_landing_page_sections_and_links(self):
+        r = self.client.get('/')
+        for anchor in ('id="features"', 'id="demo"', 'id="services"', 'id="plans"', 'id="roadmap"', 'id="contact"'):
+            self.assertContains(r, anchor)
+        for role in ('Administrator', 'Teacher', 'Accountant', 'Parent', 'Student'):
+            self.assertContains(r, role)
+        self.assertContains(r, 'href="/signup/"')
+        self.assertContains(r, 'href="/find-school/"')
+        # No photos added yet: plain ink background, no broken image links
+        self.assertContains(r, 'lp-hero no-photos')
+        self.assertNotContains(r, 'images/landing/')
+
+    def test_landing_page_uses_photos_once_added(self):
+        from unittest import mock
+        found = {'images/landing/hero-1.jpg', 'images/landing/hero-2.webp', 'images/landing/about.jpg'}
+        with mock.patch('django.contrib.staticfiles.finders.find', side_effect=lambda p, *a, **k: p if p in found else None):
+            r = self.client.get('/')
+        self.assertEqual(r.context['hero_photos'], ['images/landing/hero-1.jpg', 'images/landing/hero-2.webp'])
+        self.assertContains(r, 'lp-slides n2')
+        self.assertContains(r, 'images/landing/about.jpg')
+        self.assertNotContains(r, 'lp-hero no-photos')
+
+    def test_landing_contact_email_from_settings(self):
+        with self.settings(CONTACT_EMAIL='hello@example.com'):
+            r = self.client.get('/')
+        self.assertContains(r, 'mailto:hello@example.com?subject=ScAdmin%20demo')
+        r = self.client.get('/')
+        self.assertNotContains(r, 'mailto:')
+
     def test_full_sign_up_creates_a_working_school(self):
         r = self.go()
         self.assertEqual(r.context['suggested'].code, 'standard')     # 320 pupils fits Standard

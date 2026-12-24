@@ -1,41 +1,242 @@
-{% extends "platform/public_base.html" %}
-{% load scadmin %}
+{% extends "base.html" %}
+{% load static scadmin %}
 {% block title %}School management for Ghana{% endblock %}
-{% block main %}
-<section class="pub-hero">
+{% block body_class %}public landing{% endblock %}
+{% block body %}
+{# ── Hero: moving photos of pupils behind the headline ── #}
+<section class="lp-hero{% if not hero_photos %} no-photos{% endif %}">
+  <div class="lp-slides n{{ hero_photos|length }}" aria-hidden="true">
+    {% for photo in hero_photos %}<span class="lp-slide" style="background-image:url('{% static photo %}')"></span>{% endfor %}
+  </div>
+  <div class="lp-shade" aria-hidden="true"></div>
+
+  <header class="lp-head">
+    <a href="/" class="lp-brand"><span class="lp-crest">S</span><span>ScAdmin</span></a>
+    <nav class="lp-nav" aria-label="Main">
+      <a href="#features">Features</a><a href="#demo">Demo</a><a href="#services">Services</a>
+      <a href="#plans">Pricing</a><a href="#roadmap">Roadmap</a><a href="#contact">Contact</a>
+    </nav>
+    <a href="{% url 'find_school' %}" class="lp-signin">Sign in</a>
+    <a href="{% url 'signup' %}" class="lp-btn gold sm">Register school</a>
+    <details class="lp-menu">
+      <summary aria-label="Open menu">{% icon 'menu' %}</summary>
+      <div class="lp-menu-panel">
+        <a href="#features">Features</a><a href="#demo">Demo</a><a href="#services">Services</a>
+        <a href="#plans">Pricing</a><a href="#roadmap">Roadmap</a><a href="#contact">Contact</a>
+        <a href="{% url 'find_school' %}">Sign in to your school</a>
+      </div>
+    </details>
+  </header>
+
+  <div class="lp-hero-body">
+    {% for message in messages %}<div class="alert {{ message.tags }}" role="status">{{ message }}</div>{% endfor %}
+    <span class="lp-pill">Built for Ghanaian schools, Creche to JHS 3</span>
+    <h1 class="serif">School management that keeps everyone in step</h1>
+    <p class="lp-lead">Admissions, registers, fees and report cards in one system, with a view for every teacher, accountant, parent and pupil.</p>
+    <div class="lp-actions">
+      <a href="{% url 'signup' %}" class="lp-btn gold">Start your free trial {% icon 'arrow' 'i-sm' %}</a>
+      <a href="{{ demo_link }}" class="lp-btn ghost">Book a demo</a>
+    </div>
+    <p class="lp-note">{{ trial_days }} days free · no card needed</p>
+    <div class="lp-chips">
+      <div><strong class="serif">Creche–JHS 3</strong><span>Every class level</span></div>
+      <div><strong class="serif">5 user roles</strong><span>Each with its own view</span></div>
+      <div><strong class="serif">2-step sign-in</strong><span>For every account</span></div>
+    </div>
+  </div>
+</section>
+
+{# ── Trust strip ── #}
+<section class="lp-trust" aria-label="Highlights">
+  <span>{% icon 'lock' 'i-sm' %} Secure 2-step sign-in</span>
+  <span>{% icon 'phone' 'i-sm' %} Works on any phone</span>
+  <span>{% icon 'grid' 'i-sm' %} Cloud based</span>
+  <span>{% icon 'verified' 'i-sm' %} Ghana Card checks for staff</span>
+  <span>{% icon 'home' 'i-sm' %} Your own school address</span>
+</section>
+
+<main class="lp-main">
+{# ── Why ScAdmin ── #}
+<section class="lp-section" id="features">
+  <p class="lp-eyebrow">Why ScAdmin</p>
+  <h2 class="serif">Everything your school runs on, in one place</h2>
+  <div class="lp-grid-3">
+    <article class="lp-card"><span class="lp-icon">{% icon 'users' %}</span><h3 class="serif">Admissions</h3>
+      <p>Admit new pupils with guardian, emergency and health details. Admission numbers and student IDs are created for you.</p><a href="#services">Learn more →</a></article>
+    <article class="lp-card"><span class="lp-icon">{% icon 'check' %}</span><h3 class="serif">Attendance</h3>
+      <p>A morning register for every class from Creche to JHS 3, plus lesson attendance for JHS 1–3. Parents hear about absences the same day.</p><a href="#services">Learn more →</a></article>
+    <article class="lp-card"><span class="lp-icon">{% icon 'wallet' %}</span><h3 class="serif">Fees &amp; receipts</h3>
+      <p>Record payments, print receipts in seconds and see who still owes, in the currency your school uses.</p><a href="#services">Learn more →</a></article>
+    <article class="lp-card"><span class="lp-icon">{% icon 'book' %}</span><h3 class="serif">Grades &amp; report cards</h3>
+      <p>Teachers enter scores once. Report cards and parent views update by themselves.</p><a href="#services">Learn more →</a></article>
+    <article class="lp-card"><span class="lp-icon">{% icon 'family' %}</span><h3 class="serif">Parent portal</h3>
+      <p>Parents follow attendance, homework, fee balances and results for each child, from any phone.</p><a href="#services">Learn more →</a></article>
+    <article class="lp-card"><span class="lp-icon">{% icon 'shield' %}</span><h3 class="serif">Security</h3>
+      <p>Ghana Card–checked staff, 2-step sign-in, lockout after repeated wrong passwords and a log of every change.</p><a href="#services">Learn more →</a></article>
+  </div>
+  <div class="lp-center"><a href="{% url 'signup' %}" class="lp-btn ink">Get every feature, start free</a></div>
+</section>
+
+{# ── Demo: a tour of each role's screen (no JavaScript needed) ── #}
+<section class="lp-section lp-demo" id="demo">
+  <p class="lp-eyebrow">Product tour</p>
+  <h2 class="serif">See ScAdmin in action</h2>
+  <p class="lp-sub">Choose a role to see what they see when they sign in. Sample data.</p>
+  <div class="lp-tabs">
+    <input type="radio" name="tour" id="tour-admin" checked><label for="tour-admin">Administrator</label>
+    <input type="radio" name="tour" id="tour-teacher"><label for="tour-teacher">Teacher</label>
+    <input type="radio" name="tour" id="tour-accountant"><label for="tour-accountant">Accountant</label>
+    <input type="radio" name="tour" id="tour-parent"><label for="tour-parent">Parent</label>
+
+    <div class="lp-screen" data-tour="admin">
+      <div class="lp-screen-bar"><i></i><i></i><i></i><span>Dashboard · Accra Hills Academy</span></div>
+      <div class="lp-screen-body">
+        <div class="lp-stat"><span>Pupils</span><strong class="serif">412</strong></div>
+        <div class="lp-stat"><span>Present today</span><strong class="serif">96%</strong></div>
+        <div class="lp-stat"><span>Fees collected</span><strong class="serif">78%</strong></div>
+        <div class="lp-stat"><span>Staff checked</span><strong class="serif">24 / 25</strong></div>
+        <div class="lp-wide"><span>Fees collected this term</span><strong class="serif">GH₵ 184,250</strong><div class="lp-bar"><b style="width:78%"></b></div></div>
+      </div>
+    </div>
+    <div class="lp-screen" data-tour="teacher">
+      <div class="lp-screen-bar"><i></i><i></i><i></i><span>Morning register · Basic 4</span></div>
+      <div class="lp-screen-body">
+        <div class="lp-row"><span>Ama Owusu</span><em class="ok">Present</em></div>
+        <div class="lp-row"><span>Kwame Mensah</span><em class="ok">Present</em></div>
+        <div class="lp-row"><span>Efua Asante</span><em class="late">Late</em></div>
+        <div class="lp-row"><span>Yaw Boateng</span><em class="no">Absent · parent told</em></div>
+        <div class="lp-wide"><span>Basic 4 today</span><strong class="serif">41 of 42 present</strong></div>
+      </div>
+    </div>
+    <div class="lp-screen" data-tour="accountant">
+      <div class="lp-screen-bar"><i></i><i></i><i></i><span>Fees · Term 2</span></div>
+      <div class="lp-screen-body">
+        <div class="lp-row"><span>Receipt 0412 · Ama Owusu</span><em class="ok">GH₵ 850 paid</em></div>
+        <div class="lp-row"><span>Receipt 0413 · Kofi Adjei</span><em class="ok">GH₵ 400 part-paid</em></div>
+        <div class="lp-row"><span>Esi Agyeman</span><em class="no">GH₵ 1,200 owing</em></div>
+        <div class="lp-wide"><span>Pupils still owing</span><strong class="serif">46</strong></div>
+      </div>
+    </div>
+    <div class="lp-screen" data-tour="parent">
+      <div class="lp-screen-bar"><i></i><i></i><i></i><span>My child · Ama Owusu, Basic 4</span></div>
+      <div class="lp-screen-body">
+        <div class="lp-stat"><span>Attendance this term</span><strong class="serif">97%</strong></div>
+        <div class="lp-stat"><span>Fee balance</span><strong class="serif">GH₵ 0</strong></div>
+        <div class="lp-row"><span>Homework · Maths, page 42</span><em class="late">Due Friday</em></div>
+        <div class="lp-row"><span>Term 1 report card</span><em class="ok">Ready to view</em></div>
+      </div>
+    </div>
+  </div>
+  <div class="lp-center lp-actions"><a href="{% url 'signup' %}" class="lp-btn ink">Start free trial</a><a href="{{ demo_link }}" class="lp-btn line">Schedule a live demo</a></div>
+</section>
+</main>
+
+{# ── A login for every role ── #}
+<section class="lp-roles">
+  <div class="lp-main">
+    <p class="lp-eyebrow gold">Role-based access</p>
+    <h2 class="serif">A login for every role</h2>
+    <p class="lp-sub light">Everyone signs in at your school's own address and sees only what their role allows.</p>
+    <div class="lp-grid-5">
+      <article><span class="lp-icon gold">{% icon 'cog' %}</span><h3 class="serif">Administrator</h3><p>Sets up classes, subjects, staff and terms, admits pupils, reviews staff Ghana Cards and sees the whole school at a glance.</p></article>
+      <article><span class="lp-icon gold">{% icon 'teacher' %}</span><h3 class="serif">Teacher</h3><p>Takes the morning register or lesson attendance, enters scores, sets homework and messages parents.</p></article>
+      <article><span class="lp-icon gold">{% icon 'wallet' %}</span><h3 class="serif">Accountant</h3><p>Records fee payments, prints receipts and follows who still owes, term by term.</p></article>
+      <article><span class="lp-icon gold">{% icon 'family' %}</span><h3 class="serif">Parent</h3><p>Checks attendance, homework, fee balances and report cards for every child, and gets absence alerts.</p></article>
+      <article><span class="lp-icon gold">{% icon 'user' %}</span><h3 class="serif">Student</h3><p>Sees the timetable, homework, attendance and published results, plus school announcements.</p></article>
+    </div>
+  </div>
+</section>
+
+<main class="lp-main">
+{# ── Services ── #}
+<section class="lp-section lp-services" id="services">
   <div>
-    <span class="badge gold">{{ trial_days }} days free · no card needed</span>
-    <h1 class="serif">Run your whole school from one calm place.</h1>
-    <p class="lead">Admissions to report cards, daily registers to fee receipts. Teachers, accountants, parents and pupils each get their own view, on any phone or laptop.</p>
-    <div class="hero-actions">
-      <a href="{% url 'signup' %}" class="btn btn-primary">Start your free trial {% icon 'arrow' 'i-sm' %}</a>
-      <a href="{% url 'find_school' %}" class="btn btn-light">Sign in to your school</a>
-    </div>
-    <div class="auth-trust dark">
-      <span>{% icon 'shield' 'i-sm' %} Ghana Card verified staff</span>
-      <span>{% icon 'lock' 'i-sm' %} 2-step sign-in</span>
-      <span>{% icon 'clock' 'i-sm' %} Every change logged</span>
-    </div>
+    <p class="lp-eyebrow">Our services</p>
+    <h2 class="serif">Tools for every part of the school day</h2>
+    <p class="lp-sub">Every module is included in your free trial, so you can try it with your own classes first.</p>
+    <span class="badge gold">{{ trial_days }} days free</span>
   </div>
-  <div class="hero pub-preview">
-    <div class="hero-label">{% icon 'wallet' 'i-sm' %} Fees collected this term</div>
-    <div class="hero-value">GH₵ 184,250</div>
-    <div class="hero-of">of GH₵ 236,000 expected</div>
-    <div class="progress"><span style="width:78%"></span></div>
-    <div class="hero-foot"><strong style="color:#fff">78%</strong> · 46 pupils owing</div>
+  <div class="lp-service-list">
+    <div><h3>{% icon 'users' 'i-sm' %} Admissions</h3><p>New-pupil forms with guardian, emergency and health details, automatic admission numbers and student IDs.</p></div>
+    <div><h3>{% icon 'check' 'i-sm' %} Attendance</h3><p>Daily class registers, JHS lesson attendance, correction requests, history and CSV export.</p></div>
+    <div><h3>{% icon 'wallet' 'i-sm' %} Fees</h3><p>Payments, receipts and balances, in the currency each user chooses.</p></div>
+    <div><h3>{% icon 'book' 'i-sm' %} Report cards</h3><p>Score entry by subject and printable report cards for each term.</p></div>
+    <div><h3>{% icon 'calendar' 'i-sm' %} Timetable</h3><p>Weekly periods by class, subject and teacher.</p></div>
+    <div><h3>{% icon 'clip' 'i-sm' %} Homework</h3><p>Teachers set work with files; pupils and parents see what's due.</p></div>
+    <div><h3>{% icon 'megaphone' 'i-sm' %} Announcements &amp; messages</h3><p>School notices and private messages between staff and parents.</p></div>
+    <div><h3>{% icon 'shield' 'i-sm' %} School branding</h3><p>Your crest, colours and your own web address on every page.</p></div>
   </div>
 </section>
 
-<section class="pub-features grid grid-3">
-  <div class="card"><span class="stat-icon">{% icon 'check' 'i-sm' %}</span><h3>Attendance that adds up</h3><p class="muted">A morning register for every class from Creche to JHS 3, lesson attendance for JHS, and parents told the same day.</p></div>
-  <div class="card"><span class="stat-icon">{% icon 'wallet' 'i-sm' %}</span><h3>Fees without the chasing</h3><p class="muted">Fee structures per class, receipts in seconds, and a clear list of who still owes.</p></div>
-  <div class="card"><span class="stat-icon">{% icon 'book' 'i-sm' %}</span><h3>Grades and report cards</h3><p class="muted">Teachers enter scores once; report cards and parent views update themselves.</p></div>
+{# ── Works on every screen ── #}
+<section class="lp-devices">
+  <div class="lp-mock" aria-hidden="true">
+    <div class="lp-laptop"><div><span>Fees · Term 2</span><strong class="serif">GH₵ 184,250</strong><div class="lp-bar"><b style="width:78%"></b></div></div></div>
+    <div class="lp-phone"><div><span>Basic 4</span><strong>41 / 42 present</strong></div></div>
+  </div>
+  <div>
+    <h2 class="serif">Works on every screen</h2>
+    <ul class="lp-benefits">
+      <li><strong>Any browser</strong><span>Nothing to install on a phone or laptop.</span></li>
+      <li><strong>Light pages</strong><span>Built to load quickly on mobile networks.</span></li>
+      <li><strong>One account</strong><span>Start on a laptop, finish on a phone.</span></li>
+    </ul>
+  </div>
 </section>
 
-<section class="pub-plans" id="plans">
+{# ── Pricing (live plans from the platform console) ── #}
+<section class="lp-section" id="plans">
+  <p class="lp-eyebrow">Pricing</p>
   <h2 class="serif">Simple plans, priced per term</h2>
   <div class="plan-grid">
     {% for plan in plans %}{% include "platform/plan_card.html" with plan=plan %}{% endfor %}
   </div>
 </section>
+
+{# ── About ── #}
+<section class="lp-section lp-about" id="about">
+  <div class="lp-photo{% if not about_photo %} no-photos{% endif %}"{% if about_photo %} style="background-image:url('{% static about_photo %}')"{% endif %} role="img" aria-label="Pupils in class"></div>
+  <div>
+    <p class="lp-eyebrow">About us</p>
+    <h2 class="serif">About ScAdmin</h2>
+    <p class="lp-sub">Built in Ghana for basic schools, so terms, class levels and report cards match how your school already works, from Creche to JHS 3.</p>
+    <ul class="lp-values">
+      <li>{% icon 'shield' 'i-sm' %} Security first</li><li>{% icon 'home' 'i-sm' %} Made for Ghana</li>
+      <li>{% icon 'teacher' 'i-sm' %} Simple for teachers</li><li>{% icon 'family' 'i-sm' %} Clear for parents</li>
+    </ul>
+    <a href="#contact" class="lp-btn ink">Contact us</a>
+  </div>
+</section>
+
+{# ── Roadmap ── #}
+<section class="lp-section" id="roadmap">
+  <p class="lp-eyebrow">Coming soon</p>
+  <h2 class="serif">What we're building next</h2>
+  <div class="lp-grid-3">
+    <article class="lp-card dashed"><span class="badge muted">In planning</span><h3 class="serif">Online fee payments</h3><p>Parents pay fees from the portal.</p></article>
+    <article class="lp-card dashed"><span class="badge muted">In planning</span><h3 class="serif">Quizzes</h3><p>Short class tests, marked automatically.</p></article>
+    <article class="lp-card dashed"><span class="badge muted">In planning</span><h3 class="serif">Course materials</h3><p>Notes and handouts shared by class.</p></article>
+    <article class="lp-card dashed"><span class="badge muted">In planning</span><h3 class="serif">Payroll</h3><p>Staff salaries and payslips each month.</p></article>
+    <article class="lp-card dashed"><span class="badge muted">In planning</span><h3 class="serif">Library</h3><p>Book lending and returns by pupil.</p></article>
+    <article class="lp-card dashed"><span class="badge muted">In planning</span><h3 class="serif">Transport</h3><p>Bus routes and pick-up lists.</p></article>
+  </div>
+</section>
+
+{# ── Final call to action ── #}
+<section class="lp-cta{% if not cta_photo %} no-photos{% endif %}" id="contact"{% if cta_photo %} style="background-image:url('{% static cta_photo %}')"{% endif %}>
+  <div>
+    <h2 class="serif">Ready to run your school on ScAdmin?</h2>
+    <p>Set up your classes and invite staff in an afternoon.{% if contact_email %} Questions? Write to <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>.{% endif %}</p>
+  </div>
+  <div class="lp-actions"><a href="{% url 'signup' %}" class="lp-btn gold">Start free trial</a><a href="{{ demo_link }}" class="lp-btn ghost">Book a demo</a></div>
+</section>
+</main>
+
+<footer class="lp-foot">
+  <div><a href="/" class="lp-brand dark"><span class="lp-crest">S</span><span>ScAdmin</span></a><p>School management for Ghanaian schools, Creche to JHS 3.</p></div>
+  <div><h3.5>Quick Links</h3.5><nav><ul><li><a href="#features">Features</a></li><li><a href="#services">Services</a></li><li><a href="#demo">Demo</a></li><li><a href="#plans">Pricing</a></li></ul></nav></div>
+  <div><h3.5>Get started</h3.5><nav><ul><li><a href="{% url 'signup' %}">Register your school</a></li><li><a href="{% url 'find_school' %}">Sign in to your school</a></li><li><a href="#roadmap">Roadmap</a></li></ul></nav></div>
+  <div><h3.5>Contact</h3.5><nav>{% if contact_email %}<a href="mailto:{{ contact_email }}">{{ contact_email }}</a>{% endif %}<span>Ghana</span></nav></div>
+  <p class="lp-copy">© {% now "Y" %} ScAdmin</p>
+</footer>
 {% endblock %}

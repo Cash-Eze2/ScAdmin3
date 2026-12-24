@@ -38,6 +38,8 @@ ALLOWED_HOSTS = config('ALLOWED_HOSTS', default=f'{PLATFORM_DOMAIN},.{PLATFORM_D
 # Free trial length for new schools, and how long an unpaid school stays read-only before
 # it is suspended. Nothing is ever deleted when a school is suspended.
 TRIAL_DAYS = config('TRIAL_DAYS', default=30, cast=int)
+# Shown on the landing page for demo requests and questions. Leave empty to hide it.
+CONTACT_EMAIL = config('CONTACT_EMAIL', default='')
 BILLING_GRACE_DAYS = config('BILLING_GRACE_DAYS', default=7, cast=int)
 # Platform owners can see every school, so 2-step sign-in is required for them.
 PLATFORM_REQUIRE_2FA = config('PLATFORM_REQUIRE_2FA', default=True, cast=bool)

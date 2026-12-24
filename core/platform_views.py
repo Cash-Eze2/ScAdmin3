@@ -62,9 +62,31 @@ def current_session_label(today=None):
 
 
 # ── Landing & finding a school ────────────────────────────
+LANDING_PHOTOS = ['hero-1', 'hero-2', 'hero-3']
+
+
+def _landing_photo(name):
+    """The static path of images/landing/<name>.jpg/.webp/.png if that photo has been added, else None."""
+    from django.contrib.staticfiles import finders
+    for ext in ('webp', 'jpg', 'jpeg', 'png'):
+        path = f'images/landing/{name}.{ext}'
+        if finders.find(path):
+            return path
+    return None
+
+
 def landing(request):
     plans = Plan.objects.filter(is_public=True)
-    return render(request, 'platform/landing.html', {'plans': plans, 'trial_days': settings.TRIAL_DAYS})
+    hero = [p for p in (_landing_photo(n) for n in LANDING_PHOTOS) if p]
+    contact = settings.CONTACT_EMAIL
+    return render(request, 'platform/landing.html', {
+        'plans': plans, 'trial_days': settings.TRIAL_DAYS,
+        'hero_photos': hero,
+        'about_photo': _landing_photo('about'),
+        'cta_photo': _landing_photo('cta') or (hero[0] if hero else None),
+        'contact_email': contact,
+        'demo_link': f'mailto:{contact}?subject=ScAdmin%20demo' if contact else '#contact',
+    })
 
 
 def find_school(request):

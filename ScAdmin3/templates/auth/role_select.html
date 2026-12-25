@@ -2,19 +2,25 @@
 {% load scadmin %}
 {% block title %}Sign in{% endblock %}
 {% block card %}
+<p class="step-label">Step 1 of 2</p>
 <h1>Who's signing in?</h1>
 <p class="lead">Choose your account type at {{ tenant.name }}.</p>
-<nav class="role-list" aria-label="Account type">
-  {% for r in roles %}
-  <a class="role-card" href="{% url 'role_login' r.code %}{% if next %}?next={{ next|urlencode }}{% endif %}">
-    <span class="role-icon">{% icon r.icon %}</span>
-    <span class="role-text">
-      <strong>{{ r.label }}</strong>
-      <small>{{ r.blurb }}</small>
-    </span>
-    <span class="role-go">{% icon 'arrow' 'i-sm' %}</span>
-  </a>
-  {% endfor %}
-</nav>
+<form method="get" action="{% url 'login' %}" data-role-form>
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <fieldset class="plain">
+    <legend class="sr-only">Account type</legend>
+    <div class="role-list">
+      {% for r in roles %}
+      <label class="role-opt">
+        <input type="radio" name="role" value="{{ r.code }}" required {% if r.code == picked %}checked{% endif %}>
+        <span class="role-icon">{% icon r.icon %}</span>
+        <span class="role-text"><strong>{{ r.label }}</strong><small>{{ r.blurb }}</small></span>
+        <span class="role-tick" aria-hidden="true">{% icon 'tick' 'i-sm' %}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </fieldset>
+  <button class="btn btn-primary btn-block role-continue" type="submit" data-role-continue>Continue {% icon 'arrow' 'i-sm' %}</button>
+</form>
 <p class="auth-foot">{% icon 'lock' 'i-sm' %} Your account type is checked when you sign in. Choosing a different one doesn't change what you can see.</p>
 {% endblock %}

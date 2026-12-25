@@ -3,8 +3,9 @@
 {% block title %}Sign in{% endblock %}
 {% block card %}
 {% if role_info %}
+<p class="step-label">Step 2 of 2</p>
 <div class="role-head">
-  <a href="{% url 'login' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="link small">{% icon 'back' 'i-sm' %} All account types</a>
+  <a href="{% url 'login' %}?was={{ role }}{% if next %}&next={{ next|urlencode }}{% endif %}" class="link small">{% icon 'back' 'i-sm' %} Change account type</a>
   <span class="role-chip"><span class="role-icon sm">{% icon role_info.icon 'i-sm' %}</span>{{ role_info.label }}</span>
 </div>
 <h1>Welcome back</h1>

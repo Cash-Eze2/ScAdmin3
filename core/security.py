@@ -128,6 +128,21 @@ def is_trusted_device(request, user):
     return data.get('u') == user.pk and data.get('s') == user.totp_secret[-6:]
 
 
+# ── Fresh code for Django admin ───────────────────────────
+CODE_CHECKED_KEY = '2fa_checked_at'
+
+
+def mark_code_checked(request):
+    """Remember that this session just entered a 2-step code (not a remembered device)."""
+    request.session[CODE_CHECKED_KEY] = int(timezone.now().timestamp())
+
+
+def admin_code_is_fresh(request):
+    checked = request.session.get(CODE_CHECKED_KEY)
+    max_age = settings.ADMIN_CODE_MAX_AGE_HOURS * 3600
+    return bool(checked) and 0 <= timezone.now().timestamp() - checked <= max_age
+
+
 # ── Ghana Card requirement ────────────────────────────────
 def id_verification_required(user):
     if user.is_superuser:

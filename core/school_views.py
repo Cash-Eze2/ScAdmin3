@@ -23,9 +23,13 @@ def school_settings(request):
             if school.is_read_only:
                 messages.error(request, "Branding can't be changed while the school is read-only.")
                 return redirect(f'{request.path}?tab=branding')
+            old_logo = school.logo.name
             form = BrandingForm(request.POST, request.FILES, instance=school)
             if form.is_valid():
                 form.save()
+                if 'logo' in request.FILES and old_logo and old_logo != school.logo.name:
+                    school.logo.storage.delete(old_logo)        # don't keep the replaced file
+                    audit(request, 'Replaced school logo')
                 cfg.school_name = school.name
                 cfg.school_motto = form.cleaned_data.get('school_motto', '')
                 cfg.save()
@@ -34,8 +38,12 @@ def school_settings(request):
                 return redirect(f'{request.path}?tab=branding')
             tab = 'branding'
         elif action == 'remove_logo':
-            school.logo.delete(save=True)
-            messages.success(request, 'Logo removed.')
+            if school.is_read_only:
+                messages.error(request, "Branding can't be changed while the school is read-only.")
+            elif school.logo:
+                school.logo.delete(save=True)
+                audit(request, 'Removed school logo')
+                messages.success(request, 'Logo removed.')
             return redirect(f'{request.path}?tab=branding')
         elif action == 'change_plan':
             plan = Plan.objects.filter(pk=request.POST.get('plan'), is_public=True).first()

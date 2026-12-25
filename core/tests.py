@@ -388,13 +388,15 @@ class AttendanceTests(SchoolTestCase):
         self.assertEqual([c.name for c in Class.objects.all()], ['Creche', 'KG 2B', 'Basic 4A', 'JHS1A'])
 
     def test_class_teacher_takes_the_morning_register(self):
+        TODAY = timezone.localdate().isoformat()
         self.login('teach')
         url = reverse('class_register', args=[self.klass.pk])
         self.assertEqual(self.client.get(url).status_code, 200)
-        self.client.post(url, {'date': '2026-01-12', f'status_{self.student.pk}': 'late',
+        self.client.post(url, {'date': TODAY, f'status_{self.student.pk}': 'late',
                                f'status_{self.other.pk}': 'excused', f'note_{self.other.pk}': 'Hospital visit'})
-        self.client.post(url, {'date': '2026-01-12', f'status_{self.student.pk}': 'present',
-                               f'status_{self.other.pk}': 'excused', f'note_{self.other.pk}': 'Hospital visit'})
+        self.client.post(url, {'date': TODAY, f'status_{self.student.pk}': 'present',
+                               f'status_{self.other.pk}': 'excused', f'note_{self.other.pk}': 'Hospital visit',
+                               'reason': 'Arrived on time after all'})
         self.assertEqual(DailyAttendance.objects.count(), 2)
         self.assertEqual(DailyAttendance.objects.get(student=self.student).status, 'present')
         self.assertEqual(DailyAttendance.objects.get(student=self.other).note, 'Hospital visit')
@@ -415,9 +417,10 @@ class AttendanceTests(SchoolTestCase):
         self.assertFalse(DailyAttendance.objects.exists())
 
     def test_parents_get_one_message_when_their_child_is_absent(self):
+        TODAY = timezone.localdate().isoformat()
         self.login('teach')
         url = reverse('class_register', args=[self.klass.pk])
-        data = {'date': '2026-01-12', 'notify_parents': 'on', f'status_{self.student.pk}': 'absent'}
+        data = {'date': TODAY, 'notify_parents': 'on', f'status_{self.student.pk}': 'absent'}
         self.client.post(url, data)
         self.client.post(url, data)  # saving again doesn't send a second message
         msgs = Message.objects.filter(recipient=self.parent.user)
@@ -425,9 +428,10 @@ class AttendanceTests(SchoolTestCase):
         self.assertIn('absent', msgs.get().body)
 
     def test_no_parent_message_when_box_unticked(self):
+        TODAY = timezone.localdate().isoformat()
         self.login('teach')
         self.client.post(reverse('class_register', args=[self.klass.pk]),
-                         {'date': '2026-01-12', f'status_{self.student.pk}': 'absent'})
+                         {'date': TODAY, f'status_{self.student.pk}': 'absent'})
         self.assertFalse(Message.objects.filter(recipient=self.parent.user).exists())
 
     def test_lesson_attendance_starts_from_the_morning_register(self):
@@ -440,7 +444,8 @@ class AttendanceTests(SchoolTestCase):
         self.assertEqual(r.context['premarked'], 1)
 
     def test_skipped_lesson_is_flagged(self):
-        day = datetime.date(2026, 1, 12)
+        TODAY = timezone.localdate().isoformat()
+        day = timezone.localdate()
         DailyAttendance.objects.create(student=self.student, class_name=self.klass, date=day, status='present')
         self.login('teach')
         url = reverse('mark_attendance', args=[self.subject.pk])
@@ -455,11 +460,11 @@ class AttendanceTests(SchoolTestCase):
         self.login('other_t')
         self.assertEqual(self.client.get(reverse('mark_attendance', args=[self.subject.pk])).status_code, 403)
         self.client.logout()
-        self.login('admin')  # admin can view but not save
+        self.login('admin')  # admins can mark a lesson when the teacher is away
         url = reverse('mark_attendance', args=[self.subject.pk])
         self.assertEqual(self.client.get(url).status_code, 200)
-        self.assertEqual(self.client.post(url, {'date': '2026-01-12'}).status_code, 403)
-        self.assertFalse(Attendance.objects.exists())
+        self.assertEqual(self.client.post(url, {'date': '2026-01-12'}).status_code, 302)
+        self.assertEqual(Attendance.objects.filter(recorded_by=self.admin).count(), 2)
 
     def test_lower_school_has_no_lesson_attendance(self):
         _, _, kg_subject = self.make_kg()
@@ -494,10 +499,11 @@ class AttendanceTests(SchoolTestCase):
         self.assertContains(r, 'Missed lessons')
 
     def test_marking_twice_updates_instead_of_duplicating(self):
+        TODAY = timezone.localdate().isoformat()
         self.login('teach')
         url = f'/subjects/{self.subject.pk}/attendance/'
         for status in ('late', 'present'):
-            self.client.post(url, {'date': '2026-01-12', f'status_{self.student.pk}': status})
+            self.client.post(url, {'date': TODAY, f'status_{self.student.pk}': status, 'reason': 'Fixing a slip'})
         self.assertEqual(Attendance.objects.filter(student=self.student).count(), 1)
         self.assertEqual(Attendance.objects.get(student=self.student).status, 'present')
 

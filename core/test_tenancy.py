@@ -302,7 +302,14 @@ class PlatformOwnerTests(TwoSchoolsBase):
             self.owner = User.objects.create_superuser('owner', 'o@o.com', PW, is_staff=True)
 
     def owner_login(self):
-        r = self.client.post(reverse('platform_login'), {'username': 'owner', 'password': PW}, HTTP_HOST='localhost')
+        # Platform owners sign in with a password and a 2-step code.
+        import pyotp
+        with use_school(None):
+            self.owner.totp_secret, self.owner.two_factor_enabled = pyotp.random_base32(), True
+            self.owner.save(update_fields=['totp_secret', 'two_factor_enabled'])
+        self.client.post(reverse('platform_login'), {'username': 'owner', 'password': PW}, HTTP_HOST='localhost')
+        self.client.post(reverse('two_factor_verify'), {'code': pyotp.TOTP(self.owner.totp_secret).now()},
+                         HTTP_HOST='localhost')
         self.assertEqual(self.client.session['_auth_user_id'], str(self.owner.pk))
 
     def test_school_admin_cannot_reach_platform_controls(self):

@@ -65,9 +65,13 @@
   <div class="card">
     <div class="card-title">Preview</div>
     <div class="brand-preview" style="background:{{ tenant.brand_color }}">
-      {% include "partials/crest.html" %}
+      <span class="crest has-logo preview-crest">
+        <img data-logo-preview src="{% if tenant.logo %}{{ tenant.logo.url }}{% endif %}" alt="Logo preview" {% if not tenant.logo %}hidden{% endif %}>
+        {% if not tenant.logo %}<span data-logo-initial>{{ tenant.name|first }}</span>{% endif %}
+      </span>
       <div><div class="brand-name">{{ tenant.name }}</div><div class="brand-sub">{{ school.school_motto|default:"Your motto here" }}</div></div>
     </div>
+    <p class="small muted mt" data-logo-note aria-live="polite">{% if tenant.logo %}Your current logo.{% else %}No logo yet. Your school's first letter is shown instead.{% endif %}</p>
     <p class="small muted mt">Your school's sign-in page: <a class="link" href="{{ school_url }}">{{ tenant.slug }}.{{ platform_domain }}</a>. The address can't be changed yourself; ask ScAdmin support if you need a new one.</p>
   </div>
 </section>

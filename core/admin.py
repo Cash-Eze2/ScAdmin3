@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 from .models import (
     User, Teacher, Student, Class, Subject,
-    Enrollment, Attendance, DailyAttendance, Grade,
+    Enrollment, Attendance, DailyAttendance, AttendanceChange, AttendanceCorrection, Grade,
     FeeStructure, FeePayment, Timetable, AcademicSession,
     Parent, Accountant, SchoolSettings, AuditLog, IdentityVerification,
     Announcement, Assignment, Submission, Message, School, Plan,
@@ -96,22 +96,42 @@ class EnrollmentAdmin(admin.ModelAdmin):
 
 
 # ── Attendance ────────────────────────────────────────────
+# Read-only here: attendance is changed in the app, where every change keeps its history.
+class ReadOnlyAdmin(admin.ModelAdmin):
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(DailyAttendance)
-class DailyAttendanceAdmin(admin.ModelAdmin):
-    list_display  = ('student', 'class_name', 'date', 'status', 'note', 'marked_by')
+class DailyAttendanceAdmin(ReadOnlyAdmin):
+    list_display  = ('student', 'class_name', 'date', 'status', 'note', 'recorded_by', 'marked_by', 'marked_at')
     search_fields = ('student__user__username', 'student__user__first_name', 'student__user__last_name')
     list_filter   = ('status', 'date', 'class_name__level', 'class_name')
-    list_editable = ('status',)
 
 
 @admin.register(Attendance)
-class AttendanceAdmin(admin.ModelAdmin):
-    list_display  = ('student', 'subject', 'date', 'status', 'note')
+class AttendanceAdmin(ReadOnlyAdmin):
+    list_display  = ('student', 'subject', 'date', 'status', 'note', 'recorded_by', 'marked_by', 'marked_at')
     search_fields = ('student__user__username',)
     list_filter   = ('status', 'date', 'subject')
 
-    # Makes it easy to change status directly from the list
-    list_editable = ('status',)
+
+@admin.register(AttendanceChange)
+class AttendanceChangeAdmin(ReadOnlyAdmin):
+    list_display = ('kind', 'daily', 'lesson', 'old_status', 'new_status', 'reason', 'changed_by', 'changed_at')
+    list_filter  = ('kind', 'changed_at')
+
+
+@admin.register(AttendanceCorrection)
+class AttendanceCorrectionAdmin(ReadOnlyAdmin):
+    list_display = ('kind', 'daily', 'lesson', 'requested_status', 'state', 'requested_by', 'reviewed_by', 'requested_at')
+    list_filter  = ('state', 'kind')
 
 
 # ── Grade ─────────────────────────────────────────────────

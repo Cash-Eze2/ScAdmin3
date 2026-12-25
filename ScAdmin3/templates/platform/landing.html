@@ -234,9 +234,9 @@
 
 <footer class="lp-foot">
   <div><a href="/" class="lp-brand dark"><span class="lp-crest">S</span><span>ScAdmin</span></a><p>School management for Ghanaian schools, Creche to JHS 3.</p></div>
-  <div><h3.5>Quick Links</h3.5><nav><ul><li><a href="#features">Features</a></li><li><a href="#services">Services</a></li><li><a href="#demo">Demo</a></li><li><a href="#plans">Pricing</a></li></ul></nav></div>
-  <div><h3.5>Get started</h3.5><nav><ul><li><a href="{% url 'signup' %}">Register your school</a></li><li><a href="{% url 'find_school' %}">Sign in to your school</a></li><li><a href="#roadmap">Roadmap</a></li></ul></nav></div>
-  <div><h3.5>Contact</h3.5><nav>{% if contact_email %}<a href="mailto:{{ contact_email }}">{{ contact_email }}</a>{% endif %}<span>Ghana</span></nav></div>
+  <div><h3>Quick Links</h3><nav><ul><li><a href="#features">Features</a></li><li><a href="#services">Services</a></li><li><a href="#demo">Demo</a></li><li><a href="#plans">Pricing</a></li></ul></nav></div>
+  <div><h3>Get started</h3><nav><ul><li><a href="{% url 'signup' %}">Register your school</a></li><li><a href="{% url 'find_school' %}">Sign in to your school</a></li><li><a href="#roadmap">Roadmap</a></li></ul></nav></div>
+  <div><h3>Contact</h3><nav>{% if contact_email %}<a href="mailto:{{ contact_email }}">{{ contact_email }}</a>{% endif %}<span>Ghana</span></nav></div>
   <p class="lp-copy">© {% now "Y" %} ScAdmin</p>
 </footer>
 {% endblock %}

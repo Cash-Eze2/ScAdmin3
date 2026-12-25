@@ -20,6 +20,39 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
 
+  // Sign-in step 1: "Continue" wakes up once an account type is chosen
+  document.querySelectorAll('[data-role-form]').forEach(function (form) {
+    var btn = form.querySelector('[data-role-continue]');
+    if (!btn) return;
+    var sync = function () { btn.disabled = !form.querySelector('input[name="role"]:checked'); };
+    form.addEventListener('change', sync);
+    sync();
+  });
+
+  // School logo: preview the chosen picture before saving
+  document.querySelectorAll('[data-logo-input]').forEach(function (input) {
+    var img = document.querySelector('[data-logo-preview]');
+    var note = document.querySelector('[data-logo-note]');
+    input.addEventListener('change', function () {
+      var f = input.files && input.files[0];
+      if (!f) return;
+      var ok = ['image/png', 'image/jpeg', 'image/webp'].indexOf(f.type) !== -1;
+      if (!ok || f.size > 2 * 1024 * 1024) {
+        if (note) note.textContent = !ok ? 'Choose a PNG, JPG or WebP picture.' : 'That picture is over 2 MB. Choose a smaller one.';
+        if (note) note.classList.add('error');
+        input.value = '';
+        return;
+      }
+      if (note) { note.textContent = 'Preview: save to use this logo.'; note.classList.remove('error'); }
+      if (img) {
+        img.src = URL.createObjectURL(f);
+        img.hidden = false;
+        var initial = document.querySelector('[data-logo-initial]');
+        if (initial) initial.hidden = true;
+      }
+    });
+  });
+
   // Attendance: "Mark all present" and live counters
   var attForm = document.querySelector('[data-attendance]');
   if (attForm) {

@@ -1,6 +1,6 @@
 from django.urls import path
 from django.contrib.auth import views as auth_views
-from . import views, auth_views as sign_in, platform_views as platform, school_views
+from . import views, auth_views as sign_in, platform_views as platform, school_views, attendance_views
 
 urlpatterns = [
     # ── Sign in / out ──
@@ -17,6 +17,7 @@ urlpatterns = [
     path('signup/done/',             platform.signup_done, name='signup_done'),
     path('find-school/',             platform.find_school, name='find_school'),
     path('platform/sign-in/',        sign_in.user_login,   name='platform_login'),
+    path('platform/confirm-code/',   sign_in.admin_confirm, name='admin_confirm'),
     path('platform/',                platform.platform_home,      name='platform_home'),
     path('platform/schools/<int:pk>/', platform.platform_school,  name='platform_school'),
     path('platform/plans/',          platform.platform_plans,     name='platform_plans'),
@@ -69,6 +70,9 @@ urlpatterns = [
     # ── Teaching ──
     path('subjects/',                             views.subjects_overview, name='subjects_overview'),
     path('attendance/',                 views.attendance_home,   name='attendance_home'),
+    path('attendance/history/',         attendance_views.attendance_history,     name='attendance_history'),
+    path('attendance/corrections/',     attendance_views.attendance_corrections, name='attendance_corrections'),
+    path('attendance/entry/<str:kind>/<int:pk>/', attendance_views.attendance_entry, name='attendance_entry'),
     path('classes/<int:class_id>/register/', views.class_register, name='class_register'),
     path('subjects/<int:subject_id>/attendance/', views.mark_attendance,   name='mark_attendance'),
     path('subjects/<int:subject_id>/grades/',     views.enter_grades,      name='enter_grades'),

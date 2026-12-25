@@ -578,9 +578,14 @@ class DailyAttendance(TenantModel):
     date       = models.DateField()
     status     = models.CharField(max_length=10, choices=STATUS, default='present')
     note       = models.CharField(max_length=120, blank=True)
+    # Who took it first, and who changed it last. Every change is also kept in AttendanceChange.
+    recorded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='registers_recorded')
+    recorded_at = models.DateTimeField(null=True, blank=True)
     marked_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
-                                   related_name='registers_marked')
-    marked_at  = models.DateTimeField(auto_now=True)
+                                   related_name='registers_marked', verbose_name='last edited by')
+    marked_at  = models.DateTimeField(auto_now=True, verbose_name='last edited at')
+    correction_reason = models.CharField(max_length=200, blank=True)
 
     class Meta:
         unique_together = ('student', 'date')
@@ -600,8 +605,13 @@ class Attendance(TenantModel):
     date      = models.DateField()
     status    = models.CharField(max_length=10, choices=STATUS, default='present')
     note      = models.CharField(max_length=120, blank=True)
+    recorded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='lessons_recorded')
+    recorded_at = models.DateTimeField(null=True, blank=True)
     marked_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
-                                  related_name='lessons_marked')
+                                  related_name='lessons_marked', verbose_name='last edited by')
+    marked_at = models.DateTimeField(auto_now=True, verbose_name='last edited at')
+    correction_reason = models.CharField(max_length=200, blank=True)
 
     class Meta:
         unique_together = ('student', 'subject', 'date')
@@ -610,6 +620,7 @@ class Attendance(TenantModel):
 
     def __str__(self):
         return f"{self.student} | {self.subject} | {self.date} — {self.status}"
+
 
 class AttendanceChange(TenantModel):
     """One change to a saved attendance entry: what it was, what it became, who changed it,
@@ -663,7 +674,6 @@ class AttendanceCorrection(TenantModel):
     @property
     def record(self):
         return self.daily if self.kind == 'register' else self.lesson
-
 
 
 # ── Grade ─────────────────────────────────────────────────

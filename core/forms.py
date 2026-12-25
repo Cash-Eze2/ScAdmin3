@@ -740,19 +740,62 @@ class SchoolAccountForm(forms.ModelForm):
                    'notes': forms.Textarea(attrs={'rows': 3})}
 
 
-class BrandingForm(forms.ModelForm):
+LOGO_FORMATS = {'PNG': 'png', 'JPEG': 'jpg', 'WEBP': 'webp'}     # what Pillow calls them → file ending
+LOGO_MAX_BYTES = 2 * 1024 * 1024
+LOGO_MIN_SIDE, LOGO_MAX_SIDE = 32, 4000
+
+
+class BrandingForm(StyledFormMixin, forms.ModelForm):
     """What a school admin can change about their own school."""
     school_motto = forms.CharField(max_length=200, required=False, label='Motto')
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['logo'].widget.attrs.setdefault('class', 'form-file')
+        self.fields['brand_color'].widget.attrs.setdefault('class', 'form-control form-color')
+        self._style()
 
     class Meta:
         model = School
         fields = ['name', 'logo', 'brand_color', 'phone', 'email']
         labels = {'name': 'School name', 'brand_color': 'Brand colour'}
-        widgets = {'brand_color': forms.TextInput(attrs={'type': 'color'})}
-        help_texts = {'logo': 'PNG or JPG, up to 2 MB. Shown on the sign-in page, sidebar and receipts.'}
+        widgets = {
+            'brand_color': forms.TextInput(attrs={'type': 'color'}),
+            # Plain file box: removing the logo is its own button, so it's logged.
+            'logo': forms.FileInput(attrs={'accept': 'image/png,image/jpeg,image/webp', 'data-logo-input': ''}),
+        }
+        help_texts = {'logo': 'PNG, JPG or WebP, up to 2 MB and at least 32 × 32 pixels. '
+                              'Shown on the sign-in page, sidebar and receipts.'}
 
     def clean_logo(self):
+        """Check the picture itself, not just its name: real PNG/JPG/WebP, small enough,
+        sensible size. The file is saved under a new random name."""
+        import secrets
+        from django.core.files.uploadedfile import UploadedFile
+        from PIL import Image, UnidentifiedImageError
+
         logo = self.cleaned_data.get('logo')
-        if logo and hasattr(logo, 'size') and logo.size > 2 * 1024 * 1024:
+        if not logo or not isinstance(logo, UploadedFile):
+            return logo                          # nothing new uploaded
+        if logo.size > LOGO_MAX_BYTES:
             raise forms.ValidationError('The logo must be 2 MB or smaller.')
+        ext = logo.name.rsplit('.', 1)[-1].lower() if '.' in logo.name else ''
+        if ext not in ('png', 'jpg', 'jpeg', 'webp'):
+            raise forms.ValidationError('Upload a PNG, JPG or WebP picture.')
+        try:
+            logo.seek(0)
+            img = Image.open(logo)
+            fmt, (w, h) = img.format, img.size
+            img.verify()                          # catches broken or disguised files
+        except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+            raise forms.ValidationError("That file isn't a picture we can read. Upload a PNG, JPG or WebP.")
+        finally:
+            logo.seek(0)
+        if fmt not in LOGO_FORMATS:
+            raise forms.ValidationError('Upload a PNG, JPG or WebP picture.')
+        if min(w, h) < LOGO_MIN_SIDE:
+            raise forms.ValidationError(f'The logo is too small ({w} × {h}). Use one at least 32 × 32 pixels.')
+        if max(w, h) > LOGO_MAX_SIDE:
+            raise forms.ValidationError(f'The logo is too large ({w} × {h}). Use one under 4000 pixels wide.')
+        logo.name = f'logo-{secrets.token_hex(6)}.{LOGO_FORMATS[fmt]}'
         return logo

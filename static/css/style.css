@@ -1034,7 +1034,7 @@ body.landing { background: var(--ground); }
 .lp-foot { border-top: 1px solid var(--line); max-width: 1200px; margin: 0 auto; padding: 48px clamp(16px, 4vw, 48px) 28px;
   display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 32px; font-size: 14px; background-color: var(--ink);}
 .lp-foot p { color: var(--muted); margin: 10px 0 0; max-width: 280px; }
-.lp-foot h4 { margin: 0 0 12px; color: var(--ink); font-size: 14px; }
+.lp-foot h3 { margin: 0 0 12px; color: var(--ink); font-size: 14px; }
 .lp-foot div:not(:first-child) { display: grid; gap: 8px; align-content: start; color: var(--muted); }
 .lp-foot div a { color: var(--muted); }
 .lp-foot div a:hover { color: var(--ink); }

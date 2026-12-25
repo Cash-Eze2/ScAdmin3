@@ -3,9 +3,15 @@
 {% block body %}
 <div class="auth">
   <section class="auth-art">
-    <div class="brand">
-      {% include "partials/crest.html" %}
-      <span><span class="brand-name">ScAdmin</span><br><span class="brand-sub">{% if tenant %}{{ tenant.name }}{% else %}School management for Ghana{% endif %}</span></span>
+    <div class="auth-brand">
+      <div class="auth-wordmark"><span class="auth-mark" aria-hidden="true">S</span>ScAdmin</div>
+      {% if tenant %}
+      <div class="auth-school">
+        {% if tenant.logo %}<img class="auth-school-logo" src="{{ tenant.logo.url }}" alt="{{ tenant.name }} logo">
+        {% else %}<span class="auth-school-logo initial" aria-hidden="true">{{ tenant.name|first }}</span>{% endif %}
+        <span class="auth-school-name"><small>Your school</small>{{ tenant.name }}</span>
+      </div>
+      {% else %}<div class="auth-tag">School management for Ghana</div>{% endif %}
     </div>
     <h2 class="auth-claim">{% block claim %}{% if tenant %}{{ school.school_motto|default:"Every learner, accounted for." }}{% else %}Every learner, accounted for.{% endif %}{% endblock %}</h2>
     <div class="auth-trust">

@@ -3,16 +3,19 @@
 {% block title %}Attendance · {% if subject %}{{ subject.name }} · {% endif %}{{ klass }}{% endblock %}
 {% block page_title %}{{ klass }}{% if subject %} · {{ subject.name }}{% else %} · Morning register{% endif %}{% endblock %}
 {% block page_subtitle %}{{ day|date:"D j M Y" }}{% if period %} · {{ period.start_time|time:"H:i" }}–{{ period.end_time|time:"H:i" }}{% endif %} · {{ rows|length }} {% if klass.is_jhs %}student{% else %}pupil{% endif %}{{ rows|length|pluralize }}{% if already_marked %} · already taken, you're editing{% endif %}{% endblock %}
-{% block top_actions %}<a href="{% url 'attendance_home' %}?mode={{ mode }}&date={{ date }}" class="btn btn-light">{% icon 'back' %} All {% if mode == 'subject' %}lessons{% else %}classes{% endif %}</a>{% endblock %}
+{% block top_actions %}<a href="{% url 'attendance_history' %}?kind={{ kind }}&{% if mode == 'subject' %}subject={{ subject.pk }}{% else %}class={{ klass.pk }}{% endif %}" class="btn btn-light">{% icon 'clock' %} History</a>
+<a href="{% url 'attendance_home' %}?mode={{ mode }}&date={{ date }}" class="btn btn-light">{% icon 'back' %} All {% if mode == 'subject' %}lessons{% else %}classes{% endif %}</a>{% endblock %}
 {% block content %}
 {% if mode == 'subject' %}
-  {% if not can_edit %}<div class="alert info">You're viewing this lesson. Only {{ subject.teacher|default:"the subject teacher" }} can mark it.</div>{% endif %}
+  {% if covering %}<div class="alert info">You're marking this lesson for {{ subject.teacher|default:"the subject teacher" }}. Your name is saved on every entry.</div>{% endif %}
   {% if morning_taken %}
     {% if premarked %}<div class="alert warning">{% icon 'alert' 'i-sm' %} {{ premarked }} student{{ premarked|pluralize }} {{ premarked|pluralize:"was,were" }} absent at this morning's register, so {{ premarked|pluralize:"they're,they're" }} pre-marked. Change it if they've arrived.</div>{% endif %}
     {% if skipped %}<div class="alert warning">{% icon 'alert' 'i-sm' %} {{ skipped }} student{{ skipped|pluralize }} {{ skipped|pluralize:"was,were" }} in school this morning but missed this lesson.</div>{% endif %}
   {% else %}<div class="alert info">The morning register for {{ klass }} hasn't been taken yet for this day.</div>{% endif %}
 {% endif %}
-{% if future %}<div class="alert warning">That date is in the future. You can look, but saving is only allowed for today or earlier.</div>{% endif %}
+{% if future %}<div class="alert warning">That date is in the future. You can look, but saving is only allowed for today or earlier.</div>
+{% elif locked %}<div class="alert info">{% icon 'lock' 'i-sm' %} This day is closed for teachers. To fix an entry, open it with <strong>History</strong> and ask the school admin for a correction.</div>
+{% elif already_marked and can_edit %}<div class="alert info">Already taken. If you change anyone's status, add a reason at the bottom. The old entry is kept in its history.</div>{% endif %}
 
 <div class="card flush">
   <form method="get" class="toolbar">
@@ -40,7 +43,8 @@
         <tr class="{% if r.skipped %}row-flag{% endif %}">
           <td><div class="person"><span class="avatar sm">{{ r.student.user.initials }}</span>
             <span>{{ r.student.user.display_name }}<br><span class="faint small">{{ r.student.admission_number }}</span>
-            {% if r.skipped %}<br><span class="badge gold">Missed lesson</span>{% endif %}</span></div></td>
+            {% if r.skipped %}<br><span class="badge gold">Missed lesson</span>{% endif %}
+            {% if r.rec %}<br><a class="trail" href="{% url 'attendance_entry' kind r.rec.pk %}" title="See who took and changed this entry">{% icon 'clock' 'i-sm' %} {{ r.rec.recorded_by.display_name|default:"Taken" }}{% if r.rec.recorded_at %} {{ r.rec.recorded_at|date:"H:i" }}{% endif %}{% if r.rec.n_changes %} · edited {{ r.rec.n_changes }}×{% endif %}</a>{% endif %}</span></div></td>
           {% if mode == 'subject' %}
           <td data-label="Morning">{% if r.morning %}<span class="badge {% if r.morning == 'present' %}green{% elif r.morning == 'absent' %}red{% elif r.morning == 'late' %}gold{% else %}blue{% endif %}">{{ r.morning|capfirst }}</span>{% else %}<span class="faint small">Not taken</span>{% endif %}</td>
           {% else %}
@@ -74,7 +78,7 @@
       {% if mode == 'class' %}
       <label class="check-inline"><input type="checkbox" name="notify_parents" class="form-check-input" checked> Message parents about absences</label>
       {% endif %}
-      <button type="submit" class="btn btn-primary">{% icon 'check' %} {% if mode == 'subject' %}Save lesson attendance{% else %}Submit register{% endif %} ({{ rows|length }})</button>
+      <button type="submit" class="btn btn-primary">{% icon 'check' %} {% if already_marked %}Save changes{% elif mode == 'subject' %}Save lesson attendance ({{ rows|length }}){% else %}Submit register ({{ rows|length }}){% endif %}</button>
     </div>
     {% endif %}
   </form>

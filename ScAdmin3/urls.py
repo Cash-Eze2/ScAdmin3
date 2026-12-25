@@ -15,15 +15,18 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from django.conf import settings
 from django.contrib import admin
 from django.urls import path, include
 from django.views.generic import RedirectView
 from core.views import media_file
 
 urlpatterns = [
-    # Django admin uses the app's own sign-in, so 2-step sign-in and lockout apply there too.
-    path('admin/login/', RedirectView.as_view(url='/platform/sign-in/?next=/admin/', query_string=False)),
-    path('admin/', admin.site.urls),
+    # Django admin: platform owner only, at the address in ADMIN_URL. It uses the app's own
+    # sign-in, so lockout and 2-step sign-in apply, and asks for a fresh code before opening.
+    path(f'{settings.ADMIN_URL}login/', RedirectView.as_view(url=f'/platform/sign-in/?next=/{settings.ADMIN_URL}',
+                                                             query_string=False)),
+    path(settings.ADMIN_URL, admin.site.urls),
     # Uploaded files always go through a permission check, never served straight from disk.
     path('media/<path:path>', media_file, name='media_file'),
     path('', include('core.urls')),

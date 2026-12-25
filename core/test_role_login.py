@@ -63,9 +63,23 @@ class RolePickerTests(RoleLoginBase):
         self.assertEqual(r.status_code, 200)
         self.assertTemplateUsed(r, 'auth/role_select.html')
         for code, info in SIGN_IN_ROLES.items():
-            self.assertContains(r, f'href="{form(code)}"')
+            self.assertContains(r, f'name="role" value="{code}"')         # a choice, not a link
             self.assertContains(r, info['label'])
+        self.assertContains(r, 'data-role-continue')                       # step 1 ends with Continue
+        self.assertNotContains(r, 'type="password"')                       # no form until a type is chosen
         self.assertContains(r, 'Test School')
+        self.assertContains(r, 'ScAdmin')
+
+    def test_continue_opens_the_chosen_form(self):
+        for code in SIGN_IN_ROLES:
+            self.assertRedirects(self.client.get('/', {'role': code}), form(code), fetch_redirect_response=False)
+
+    def test_continue_without_a_choice_stays_on_the_picker(self):
+        for bad in ('', 'platform', 'superuser'):
+            r = self.client.get('/', {'role': bad})
+            self.assertEqual(r.status_code, 200, bad)
+            self.assertTemplateUsed(r, 'auth/role_select.html')
+            self.assertContains(r, 'Choose your account type')
 
     def test_each_role_has_its_own_form_with_the_usual_parts(self):
         for code, info in SIGN_IN_ROLES.items():
@@ -75,7 +89,8 @@ class RolePickerTests(RoleLoginBase):
             self.assertContains(r, 'type="password"')
             self.assertContains(r, 'data-toggle-password="password"')      # show / hide password
             self.assertContains(r, reverse('password_reset'))              # forgot password
-            self.assertContains(r, 'href="/"')                             # back to account types
+            self.assertContains(r, f'href="/?was={code}"')                 # back to account types
+            self.assertContains(r, 'Step 2 of 2')
 
     def test_unknown_role_and_main_address_are_404(self):
         self.assertEqual(self.client.get('/sign-in/platform/').status_code, 404)
@@ -91,13 +106,17 @@ class RolePickerTests(RoleLoginBase):
         r = self.client.get('/profile/')
         self.assertRedirects(r, '/?next=/profile/', fetch_redirect_response=False)
         r = self.client.get('/?next=/profile/')
-        self.assertContains(r, 'href="/sign-in/student/?next=/profile/"')
+        self.assertContains(r, 'name="next" value="/profile/"')
+        r = self.client.get('/', {'role': 'student', 'next': '/profile/'})
+        self.assertRedirects(r, '/sign-in/student/?next=%2Fprofile%2F', fetch_redirect_response=False)
         r = self.client.post('/sign-in/student/?next=/profile/', {'username': 'stud', 'password': PW})
         self.assertRedirects(r, '/profile/', fetch_redirect_response=False)
 
     def test_outside_next_links_are_dropped(self):
         r = self.client.get('/?next=https://evil.example/')
         self.assertNotContains(r, 'evil.example')
+        r = self.client.get('/', {'role': 'student', 'next': 'https://evil.example/'})
+        self.assertRedirects(r, form('student'), fetch_redirect_response=False)
 
     def test_signed_in_people_go_straight_to_their_dashboard(self):
         self.login('teach')

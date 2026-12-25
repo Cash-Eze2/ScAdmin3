@@ -6,7 +6,8 @@ from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.utils import timezone
-from django.utils.http import url_has_allowed_host_and_scheme
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.views.decorators.http import require_POST
 
 from .models import User
@@ -40,19 +41,19 @@ def home(request):
 # account (User.role) is what decides what they can open.
 SIGN_IN_ROLES = {
     'student':    {'label': 'Student', 'icon': 'book',
-                   'blurb': 'See your timetable, homework, results and fees.',
+                   'blurb': 'Timetable, homework, results and fees',
                    'field': 'Admission number or username', 'example': 'e.g. SCA-0142'},
     'teacher':    {'label': 'Teacher', 'icon': 'teacher',
-                   'blurb': 'Take registers, enter grades and set homework.',
+                   'blurb': 'Registers, grades and homework',
                    'field': 'Staff ID, username or email', 'example': 'e.g. kofi.mensah'},
     'admin':      {'label': 'School Administrator', 'icon': 'shield',
-                   'blurb': 'Run the school: people, classes, fees and settings.',
+                   'blurb': 'People, classes, fees and settings',
                    'field': 'Username or email', 'example': 'e.g. headteacher'},
     'accountant': {'label': 'Accountant', 'icon': 'wallet',
-                   'blurb': 'Record fee payments, print receipts and track balances.',
+                   'blurb': 'Fee payments, receipts and balances',
                    'field': 'Staff ID, username or email', 'example': 'e.g. bursar'},
     'parent':     {'label': 'Parent', 'icon': 'family',
-                   'blurb': "Follow your child's attendance, results and fees.",
+                   'blurb': "Your child's attendance, results and fees",
                    'field': 'Username or email', 'example': 'e.g. adjoa.owusu'},
 }
 
@@ -75,8 +76,10 @@ def find_user(identifier, role=None):
     return matches.first()
 
 
-def finish_login(request, user, remember=False):
+def finish_login(request, user, remember=False, code_checked=False):
     login(request, user, backend='core.backends.SchoolBackend')
+    if code_checked:
+        sec.mark_code_checked(request)
     request.session.pop(sec.PENDING_KEY, None)
     sec.clear_failed_logins(user)
     sec.audit(request, 'Signed in', user.username)
@@ -102,9 +105,17 @@ def user_login(request):
     if school is None:
         return _sign_in(request, role=None)
     nxt = request.GET.get('next') or ''
+    nxt = nxt if _safe_next(request, nxt) else ''
+    picked = request.GET.get('role')
+    if picked is not None:
+        # Step 1 → step 2: "Continue" sends the chosen account type here.
+        if picked in SIGN_IN_ROLES:
+            url = reverse('role_login', args=[picked])
+            return redirect(f"{url}?{urlencode({'next': nxt})}" if nxt else url)
+        messages.error(request, 'Choose your account type to continue.')
     return render(request, 'auth/role_select.html', {
         'roles': [dict(info, code=code) for code, info in SIGN_IN_ROLES.items()],
-        'next': nxt if _safe_next(request, nxt) else '',
+        'next': nxt, 'picked': request.GET.get('was', ''),
     })
 
 
@@ -183,7 +194,7 @@ def two_factor_verify(request):
             if use_backup:
                 sec.audit(request, 'Used a backup code', user.username, 'warning', actor=user)
             remember = request.session.pop('pre_2fa_remember', False) or bool(request.POST.get('remember'))
-            return finish_login(request, user, remember=remember)
+            return finish_login(request, user, remember=remember, code_checked=True)
         if sec.register_failed_login(request, user):
             request.session.pop(sec.PENDING_KEY, None)
             messages.error(request, "Too many wrong codes. The account is now locked for a while.")
@@ -205,6 +216,7 @@ def two_factor_setup(request):
             user.save(update_fields=['totp_secret', 'two_factor_enabled'])
             request.session.pop('new_totp_secret', None)
             codes = sec.make_backup_codes(user)
+            sec.mark_code_checked(request)
             sec.audit(request, 'Turned on 2-step sign-in', user.username)
             return render(request, 'auth/backup_codes.html', {'codes': codes, 'first_time': True})
         messages.error(request, "That code didn't match. Scan the QR code again and enter the newest code.")
@@ -243,6 +255,35 @@ def backup_codes_regenerate(request):
     codes = sec.make_backup_codes(request.user)
     sec.audit(request, 'Made new backup codes', request.user.username)
     return render(request, 'auth/backup_codes.html', {'codes': codes, 'first_time': False})
+
+
+@login_required
+def admin_confirm(request):
+    """Ask the platform owner for a fresh 2-step code before Django admin opens, even when
+    this device is remembered. School accounts never see this page."""
+    user = request.user
+    if getattr(request, 'school', None) is not None or not user.is_platform_owner:
+        raise Http404
+    if not user.two_factor_enabled:
+        return redirect('two_factor_setup')
+    from django.conf import settings
+    nxt = request.GET.get('next') or request.POST.get('next') or ''
+    if not _safe_next(request, nxt):
+        nxt = f'/{settings.ADMIN_URL}'
+    use_backup = request.GET.get('backup') == '1' or request.POST.get('mode') == 'backup'
+    if request.method == 'POST':
+        code = request.POST.get('code', '')
+        ok = sec.use_backup_code(user, code) if use_backup else sec.verify_totp(user.totp_secret, code)
+        if ok:
+            sec.mark_code_checked(request)
+            sec.audit(request, 'Confirmed code for Django admin', user.username, 'warning')
+            return redirect(nxt)
+        if sec.register_failed_login(request, user):
+            logout(request)
+            messages.error(request, 'Too many wrong codes. The account is now locked for a while.')
+            return redirect('platform_login')
+        messages.error(request, "That code didn't work. Check the time on your phone and try again.")
+    return render(request, 'auth/admin_confirm.html', {'use_backup': use_backup, 'next': nxt})
 
 
 @require_POST

@@ -44,6 +44,11 @@ BILLING_GRACE_DAYS = config('BILLING_GRACE_DAYS', default=7, cast=int)
 # Platform owners can see every school, so 2-step sign-in is required for them.
 PLATFORM_REQUIRE_2FA = config('PLATFORM_REQUIRE_2FA', default=True, cast=bool)
 
+# Django admin (platform owner only). Put it at an address that's hard to guess, e.g.
+# ADMIN_URL=ops-7f3k2/ , and ask for a fresh 2-step code before it opens.
+ADMIN_URL = config('ADMIN_URL', default='admin/').strip().strip('/') + '/'
+ADMIN_CODE_MAX_AGE_HOURS = config('ADMIN_CODE_MAX_AGE_HOURS', default=12, cast=int)
+
 
 # Application definition
 AUTH_USER_MODEL = 'core.User'

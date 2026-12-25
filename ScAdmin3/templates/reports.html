@@ -2,7 +2,7 @@
 {% load scadmin %}
 {% block title %}Reports{% endblock %}
 {% block page_title %}Reports{% endblock %}
-{% block page_subtitle %}Fee balances and attendance for every student{% endblock %}
+{% block page_subtitle %}Fee balances{% if show_attendance %} and attendance{% endif %} for every student{% endblock %}
 {% block top_actions %}<a href="?filter={{ filter }}&export=csv" class="btn btn-light">{% icon 'download' %} Export CSV</a>{% endblock %}
 {% block content %}
 <div class="tabs mb">
@@ -11,12 +11,12 @@
 </div>
 <div class="card flush">
   <table class="table stack-sm">
-    <thead><tr><th>Student</th><th>Class</th><th>Attendance</th><th class="right">Fees</th><th class="right">Paid</th><th class="right">Balance</th><th></th></tr></thead>
+    <thead><tr><th>Student</th><th>Class</th>{% if show_attendance %}<th>Attendance</th>{% endif %}<th class="right">Fees</th><th class="right">Paid</th><th class="right">Balance</th><th></th></tr></thead>
     <tbody>{% for r in rows %}
       <tr>
         <td><div class="person"><span class="avatar sm">{{ r.student.user.initials }}</span>{{ r.student.user.display_name }}</div></td>
         <td data-label="Class">{{ r.class }}</td>
-        <td data-label="Attendance"><span class="badge {{ r.attendance|pct_class }}">{% if r.attendance is not None %}{{ r.attendance }}%{% else %}—{% endif %}</span></td>
+        {% if show_attendance %}<td data-label="Attendance"><span class="badge {{ r.attendance|pct_class }}">{% if r.attendance is not None %}{{ r.attendance }}%{% else %}—{% endif %}</span></td>{% endif %}
         <td data-label="Fees" class="right nowrap">{{ r.total|money:currency_symbol }}</td>
         <td data-label="Paid" class="right nowrap">{{ r.paid|money:currency_symbol }}</td>
         <td data-label="Balance" class="right nowrap">{% if r.balance > 0 %}<strong style="color:var(--red)">{{ r.balance|money:currency_symbol }}</strong>{% else %}<span class="badge green">Paid</span>{% endif %}</td>

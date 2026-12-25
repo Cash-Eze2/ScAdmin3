@@ -3,6 +3,10 @@
 {% block title %}Attendance{% endblock %}
 {% block page_title %}Attendance{% endblock %}
 {% block page_subtitle %}{{ day|date:"l j F Y" }} · {% if mode == 'subject' %}JHS lesson attendance{% else %}Morning class register{% endif %}{% endblock %}
+{% block top_actions %}
+<a href="{% url 'attendance_history' %}" class="btn btn-light">{% icon 'clock' %} History &amp; reports</a>
+<a href="{% url 'attendance_corrections' %}" class="btn btn-light">{% icon 'alert' %} Corrections{% if pending_count %} <span class="badge gold">{{ pending_count }}</span>{% endif %}</a>
+{% endblock %}
 {% block content %}
 <div class="att-switch mb">
   <div class="seg seg-lg" role="tablist" aria-label="Attendance type">
@@ -16,7 +20,7 @@
   </form>
 </div>
 
-<div class="{% if levels and mode == 'class' %}grid grid-wide{% endif %}">
+<div class="{% if totals and mode == 'class' %}grid grid-wide{% endif %}">
 <div>
 {% if mode == 'class' %}
   <div class="grid grid-3">
@@ -48,7 +52,7 @@
       <div class="muted small">{{ s.class_name }}{% if s.period %} · {{ s.period.start_time|time:"H:i" }}–{{ s.period.end_time|time:"H:i" }}{% endif %}{% if request.user.role == 'admin' %} · {{ s.teacher|default:"No teacher" }}{% endif %}</div>
       <div class="form-actions" style="margin-top:16px">
         <a class="btn btn-sm {% if request.user.role == 'admin' %}btn-light{% else %}btn-primary{% endif %}" href="{% url 'mark_attendance' s.pk %}?date={{ day|date:'Y-m-d' }}">
-          {% icon 'check' 'i-sm' %} {% if request.user.role == 'admin' %}View{% elif s.taken %}Edit attendance{% else %}Take attendance{% endif %}</a>
+          {% icon 'check' 'i-sm' %} {% if s.taken %}{% if request.user.role == 'admin' %}Open{% else %}Edit attendance{% endif %}{% else %}Take attendance{% endif %}</a>
       </div>
     </div>
     {% empty %}
@@ -56,20 +60,33 @@
       {% if request.user.role == 'teacher' %}You don't teach any JHS subjects, so there's no lesson attendance to take.{% else %}No JHS subjects yet. Set a class's level to JHS and add subjects to it.{% endif %}</div></div>
     {% endfor %}
   </div>
-  {% if request.user.role == 'admin' and lessons %}<p class="muted small mt">Only each subject's own teacher can mark lesson attendance. You can view every lesson.</p>{% endif %}
+  {% if request.user.role == 'admin' and lessons %}<p class="muted small mt">Each subject's teacher marks their own lessons. You can mark any lesson when a teacher is away, and correct earlier days.</p>{% endif %}
 {% endif %}
 </div>
 
-{% if levels and mode == 'class' %}
-<aside class="card">
-  <div class="card-head"><span class="card-title">{% if is_today %}Today{% else %}{{ day|date:"D j M" }}{% endif %} across school</span></div>
-  <ul class="list">
-    {% for l in levels %}
-    <li><span class="grow"><span class="title">{{ l.label }}</span></span>
-      {% if l.done == l.total %}<span class="badge green">{% icon 'check' 'i-sm' %} {{ l.done }}/{{ l.total }}</span>
-      {% else %}<span class="badge gold">{{ l.done }}/{{ l.total }}</span>{% endif %}</li>
-    {% endfor %}
-  </ul>
+{% if totals and mode == 'class' %}
+<aside class="stack">
+  <div class="card">
+    <div class="card-head"><span class="card-title">{% if is_today %}Today{% else %}{{ day|date:"D j M" }}{% endif %} across school</span></div>
+    <div class="att-totals">
+      {% with d=day|date:'Y-m-d' %}
+      <a href="{% url 'attendance_history' %}?from={{ d }}&to={{ d }}&status=present"><strong>{{ totals.present }}</strong><span>Present</span></a>
+      <a href="{% url 'attendance_history' %}?from={{ d }}&to={{ d }}&status=absent" class="red"><strong>{{ totals.absent }}</strong><span>Absent</span></a>
+      <a href="{% url 'attendance_history' %}?from={{ d }}&to={{ d }}&status=late" class="gold"><strong>{{ totals.late }}</strong><span>Late</span></a>
+      <a href="{% url 'attendance_history' %}?from={{ d }}&to={{ d }}&status=excused" class="blue"><strong>{{ totals.excused }}</strong><span>Excused</span></a>
+      {% endwith %}
+    </div>
+    {% if levels %}
+    <ul class="list">
+      {% for l in levels %}
+      <li><span class="grow"><span class="title">{{ l.label }}</span></span>
+        {% if l.done == l.total %}<span class="badge green">{% icon 'check' 'i-sm' %} {{ l.done }}/{{ l.total }}</span>
+        {% else %}<span class="badge gold">{{ l.done }}/{{ l.total }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% if pending_count %}<a class="card att-pending" href="{% url 'attendance_corrections' %}">{% icon 'alert' %} <span><strong>{{ pending_count }} correction request{{ pending_count|pluralize }}</strong><br><span class="muted small">from teachers, waiting for you</span></span></a>{% endif %}
 </aside>
 {% endif %}
 </div>

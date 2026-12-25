@@ -170,8 +170,10 @@ class Command(BaseCommand):
                 for back in range(1, 10):
                     day = today - datetime.timedelta(days=back)
                     if day.weekday() < 5:
+                        taker = c.class_teacher.user if c.class_teacher else admin
+                        taken_at = timezone.make_aware(datetime.datetime.combine(day, datetime.time(7, 45)))
                         DailyAttendance.objects.get_or_create(student=e.student, date=day, defaults={
-                            'class_name': c, 'marked_by': c.class_teacher.user if c.class_teacher else admin,
+                            'class_name': c, 'marked_by': taker, 'recorded_by': taker, 'recorded_at': taken_at,
                             'status': random.choices(['present', 'absent', 'late', 'excused'], [16, 1, 2, 1])[0]})
 
         # Two parent accounts: one verified, one not (Ghana Card is optional for parents)

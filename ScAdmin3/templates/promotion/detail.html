@@ -1,0 +1,43 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Promotion · {{ batch.from_class.name }}{% endblock %}
+{% block page_title %}{{ batch.from_class.name }}: {{ batch.from_session.name }} → {{ batch.to_session.name }}{% endblock %}
+{% block page_subtitle %}{{ batch.get_state_display }}{% if batch.approved_by %} · {% if batch.state == 'applied' %}approved{% else %}reviewed{% endif %} by {{ batch.approved_by.display_name }}{% endif %}{% endblock %}
+{% block content %}
+{% if batch.review_note %}<div class="alert warning mb">Returned: {{ batch.review_note }}</div>{% endif %}
+{% if errors and can_edit %}<div class="alert info mb">Before sending: <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+<p class="faint small">{% for k, l in choices %}{{ l }}: <strong>{{ counts|get_item:k }}</strong>{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+<form method="post" class="card flush">{% csrf_token %}
+  <div class="table-wrap"><table class="table stack-sm">
+    <thead><tr><th>Pupil</th><th>Year average</th><th>Attendance</th><th>Suggested</th><th>Decision</th><th>Class in {{ batch.to_session.name }}</th><th>Note</th></tr></thead>
+    <tbody>{% for d in decisions %}
+      <tr><td><a class="link" href="{% url 'student_profile' d.student_id %}">{{ d.student.user.display_name }}</a></td>
+        <td data-label="Average">{% if d.average is not None %}{{ d.average }}%{% else %}<span class="faint">—</span>{% endif %}</td>
+        <td data-label="Attendance">{% if d.attendance is not None %}{{ d.attendance }}%{% else %}<span class="faint">—</span>{% endif %}</td>
+        <td data-label="Suggested" class="small">{{ d.get_recommendation_display|default:"—" }}<div class="faint">{{ d.recommendation_reason }}</div></td>
+        {% if can_edit %}
+        <td data-label="Decision"><select name="decision_{{ d.pk }}" class="form-select"><option value="">Choose</option>
+          {% for k, l in choices %}<option value="{{ k }}" {% if d.decision == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></td>
+        <td data-label="Class"><select name="target_{{ d.pk }}" class="form-select"><option value="">—</option>
+          {% for c in targets %}<option value="{{ c.pk }}" {% if d.target_class_id == c.pk %}selected{% endif %}>{{ c.label }}</option>{% endfor %}</select></td>
+        <td data-label="Note"><input name="note_{{ d.pk }}" value="{{ d.note }}" maxlength="200" class="form-control"></td>
+        {% else %}
+        <td data-label="Decision"><strong>{{ d.get_decision_display|default:"—" }}</strong></td>
+        <td data-label="Class">{{ d.target_class.label|default:"—" }}</td><td data-label="Note" class="faint">{{ d.note }}</td>
+        {% endif %}</tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <div class="form-actions" style="padding:16px">
+    {% if can_edit %}
+      <button name="action" value="save" class="btn btn-light">Save</button>
+      <button name="action" value="submit" class="btn btn-primary">Send for approval</button>
+    {% endif %}
+    {% if can_approve %}
+      <button name="action" value="approve" class="btn btn-primary">Approve and apply</button>
+      <input name="review_note" placeholder="Why it needs changes" class="form-control" maxlength="200" style="max-width:280px">
+      <button name="action" value="return" class="btn btn-light">Return for changes</button>
+    {% endif %}
+    <a href="{% url 'promotion_list' %}" class="btn btn-ghost">Back</a>
+  </div>
+</form>
+{% endblock %}

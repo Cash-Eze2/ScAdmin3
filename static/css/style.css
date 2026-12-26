@@ -1073,3 +1073,15 @@ body.landing { background: var(--ground); }
   .lp-values { grid-template-columns: 1fr; }
   .lp-foot { grid-template-columns: 1fr; }
 }
+
+/* ── Student history charts (core/academics.py draws them as plain SVG) ── */
+.chart-wrap { color: var(--green, #1f6f50); }
+.chart { display: block; max-width: 100%; height: auto; overflow: visible; }
+.chart .grid { stroke: rgba(0, 0, 0, .08); stroke-width: 1; }
+.chart .axis { font-size: 10px; fill: #7a7f87; }
+.chart circle { fill: currentColor; }
+.chart.bar-chart rect { fill: currentColor; opacity: .85; }
+.line-chart polyline { vector-effect: non-scaling-stroke; }
+td .chart { max-width: 160px; }
+.up { color: var(--green, #1f6f50); }
+.down { color: var(--red, #b42318); }

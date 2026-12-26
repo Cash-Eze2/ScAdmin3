@@ -18,7 +18,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import AuditLog, BackupCode, SchoolSettings
+from .models import AuditLog, BackupCode, SchoolSettings, User
 
 TRUSTED_COOKIE = 'sc_trusted'
 TRUSTED_DAYS = 30
@@ -65,7 +65,7 @@ def two_factor_required(user):
     if user.role == 'platform':
         return settings.PLATFORM_REQUIRE_2FA
     cfg = SchoolSettings.load()
-    if user.role in ('admin', 'teacher', 'accountant'):
+    if user.role in User.STAFF_ROLES:
         return cfg.require_2fa_staff
     if user.role == 'parent':
         return cfg.require_2fa_parents
@@ -147,7 +147,7 @@ def admin_code_is_fresh(request):
 def id_verification_required(user):
     if user.is_superuser:
         return False          # never lock the owner out of their own system
-    return user.role in ('admin', 'teacher', 'accountant') and SchoolSettings.load().require_id_staff
+    return user.role in User.STAFF_ROLES and SchoolSettings.load().require_id_staff
 
 
 # ── Middleware ────────────────────────────────────────────

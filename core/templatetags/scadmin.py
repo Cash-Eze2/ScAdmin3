@@ -68,3 +68,9 @@ def get_plan(plans, value):
         if str(plan.pk) == value:
             return plan
     return None
+
+
+@register.filter
+def can_do(user, code):
+    """{% if request.user|can_do:'students.view_all' %}: a school permission check."""
+    return bool(getattr(user, 'is_authenticated', False)) and user.can(code)

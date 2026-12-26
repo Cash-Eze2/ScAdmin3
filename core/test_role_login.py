@@ -158,7 +158,8 @@ class RoleCheckTests(RoleLoginBase):
                 self.assertContains(r, f"This isn&#x27;t a {SIGN_IN_ROLES[picked]['label']} account")
             u = User.objects.get(username=username)
             self.assertEqual(u.role, actual)                 # picking a role never changes it
-        self.assertEqual(AuditLog.objects.filter(action='Sign-in with the wrong account type').count(), 20)
+        self.assertEqual(AuditLog.objects.filter(action='Sign-in with the wrong account type').count(),
+                         len(ACCOUNTS) * (len(SIGN_IN_ROLES) - 1))
 
     def test_wrong_role_with_a_wrong_password_looks_like_any_wrong_password(self):
         r = self.sign_in('admin', 'stud', 'wrong-password')

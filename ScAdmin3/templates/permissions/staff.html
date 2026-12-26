@@ -1,0 +1,18 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Staff permissions{% endblock %}
+{% block page_title %}Staff permissions{% endblock %}
+{% block page_subtitle %}What each member of staff can see and do. Titles don't change access; permissions do.{% endblock %}
+{% block top_actions %}{% if request.user|can_do:'leadership.appoint' %}<a href="{% url 'record_create' 'leaders' %}" class="btn btn-primary">{% icon 'plus' %} Add school leader</a>{% endif %}{% endblock %}
+{% block content %}
+<div class="card flush"><div class="table-wrap"><table class="table stack-sm">
+  <thead><tr><th>Name</th><th>Role</th><th>Extra responsibilities</th><th>Permissions</th><th></th></tr></thead>
+  <tbody>{% for r in rows %}
+    <tr><td><div class="person"><span class="avatar sm">{{ r.user.initials }}</span>{{ r.user.display_name }}</div></td>
+      <td data-label="Role">{{ r.user.role_label }}</td>
+      <td data-label="Extra">{% for x in r.extra %}<span class="badge muted">{{ x.title|default:x.get_kind_display }}</span> {% empty %}<span class="faint">—</span>{% endfor %}</td>
+      <td data-label="Permissions">{{ r.perms|length }}</td>
+      <td class="actions">{% if r.user != request.user %}<a class="link small" href="{% url 'user_permissions' r.user.pk %}">Change</a>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table></div></div>
+{% endblock %}

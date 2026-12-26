@@ -22,8 +22,16 @@
         {% for c in classes %}<option value="{{ c.pk }}" {% if c.pk|stringformat:"s" == class_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
       </select>
     {% endif %}
+    {% if statuses %}
+      <select name="status" class="form-select" data-autosubmit aria-label="Status">
+        <option value="">Current and past (not archived)</option>
+        <option value="left" {% if status == 'left' %}selected{% endif %}>Left the school</option>
+        {% for code, label in statuses %}<option value="{{ code }}" {% if status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        <option value="all" {% if status == 'all' %}selected{% endif %}>Everyone, including archived</option>
+      </select>
+    {% endif %}
     <button class="btn btn-light">Search</button>
-    {% if q or class_id %}<a href="{% url 'record_list' kind %}" class="link small">Clear</a>{% endif %}
+    {% if q or class_id or status %}<a href="{% url 'record_list' kind %}" class="link small">Clear</a>{% endif %}
     <div class="end">
       {% if kind == 'timetable' %}<a href="{% url 'timetable_week' %}" class="link small">Week view →</a>{% endif %}
       {% if kind == 'payments' or kind == 'fee-structures' %}<a href="{% url 'fees_overview' %}" class="link small">Fees overview →</a>{% endif %}
@@ -53,10 +61,13 @@
         {% endif %}
         <td class="actions">
           {% if cfg.receipt %}<a href="{% url 'receipt' obj.pk %}" class="link small">Receipt</a>{% endif %}
-          {% if kind == 'students' %}{% if 'report_cards' in plan_features %}<a href="{% url 'student_report_card' obj.pk %}" class="link small">Report card</a>{% endif %}
+          {% if kind == 'students' %}<a href="{% url 'student_profile' obj.pk %}" class="link small">History</a>
+            {% if obj.status != 'active' %}<span class="badge muted">{{ obj.get_status_display }}</span>{% endif %}
+            {% if 'report_cards' in plan_features %}<a href="{% url 'student_report_card' obj.pk %}" class="link small">Report card</a>{% endif %}
             {% if request.user.role == 'admin' %}<a href="{% url 'record_create' 'payments' %}?student={{ obj.pk }}" class="link small">Payment</a>{% endif %}{% endif %}
           <a href="{% url 'record_update' kind obj.pk %}" class="link small">Edit</a>
-          <a href="{% url 'record_delete' kind obj.pk %}" class="link-danger small">Delete</a>
+          {% if cfg.archive_not_delete %}{% if obj.status != 'archived' %}<a href="{% url 'record_delete' kind obj.pk %}" class="link-danger small">Archive</a>{% endif %}
+          {% else %}<a href="{% url 'record_delete' kind obj.pk %}" class="link-danger small">Delete</a>{% endif %}
         </td>
       </tr>
       {% empty %}
@@ -72,8 +83,8 @@
   <div class="pagination">
     <span>{{ page.start_index }}–{{ page.end_index }} of {{ page.paginator.count }}</span>
     <div class="pages">
-      {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?q={{ q|urlencode }}&class={{ class_id }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}
-      {% if page.has_next %}<a class="btn btn-light btn-sm" href="?q={{ q|urlencode }}&class={{ class_id }}&page={{ page.next_page_number }}">Next</a>{% endif %}
+      {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?q={{ q|urlencode }}&class={{ class_id }}&status={{ status }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}
+      {% if page.has_next %}<a class="btn btn-light btn-sm" href="?q={{ q|urlencode }}&class={{ class_id }}&status={{ status }}&page={{ page.next_page_number }}">Next</a>{% endif %}
     </div>
   </div>
   {% endif %}

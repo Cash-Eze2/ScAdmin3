@@ -8,6 +8,7 @@ from django.core.files.storage import FileSystemStorage
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
 from django.utils import timezone
 
+from .structure import SECTIONS as CLASS_SECTIONS
 from .tenancy import TenantModel, TenantUserManager, current_school
 
 
@@ -190,7 +191,8 @@ class School(models.Model):
     def pupil_count(self):
         from .tenancy import unscoped
         with unscoped():
-            return Student.objects.filter(school=self, user__is_active=True).count()
+            return Student.objects.filter(school=self, user__is_active=True,
+                                          status__in=Student.ON_ROLL).count()
 
     def can_add_pupils(self, n=1):
         limit = self.plan.max_pupils
@@ -249,14 +251,18 @@ def submission_path(instance, filename):
 # ── Custom User ──────────────────────────────────────────
 class User(AbstractUser, TenantModel):
     ROLES = (
-        ('admin',      'Admin'),
-        ('teacher',    'Teacher'),
-        ('accountant', 'Accountant'),
-        ('student',    'Student'),
-        ('parent',     'Parent / Guardian'),
-        ('platform',   'Platform owner'),
+        ('admin',       'School administrator'),
+        ('owner',       'School owner / Proprietor'),
+        ('head',        'Headteacher'),
+        ('coordinator', 'Academic coordinator / Head of department'),
+        ('teacher',     'Teacher'),
+        ('accountant',  'Accountant / Bursar'),
+        ('student',     'Student'),
+        ('parent',      'Parent / Guardian'),
+        ('platform',    'Platform owner'),
     )
-    STAFF_ROLES = ('admin', 'teacher', 'accountant')
+    STAFF_ROLES = ('admin', 'owner', 'head', 'coordinator', 'teacher', 'accountant')
+    LEADERSHIP_ROLES = ('owner', 'head', 'coordinator')
 
     # Usernames only need to be unique inside one school (see Meta below).
     username       = models.CharField(
@@ -265,7 +271,7 @@ class User(AbstractUser, TenantModel):
     # Empty only for platform owners, who sign in on the main address.
     school         = models.ForeignKey('core.School', on_delete=models.CASCADE, related_name='users',
                                        null=True, blank=True, editable=False)
-    role           = models.CharField(max_length=10, choices=ROLES, default='student')
+    role           = models.CharField(max_length=20, choices=ROLES, default='student')
     address        = models.TextField(max_length=200, blank=True, null=True)
     phone_number   = models.CharField(max_length=15, blank=True, null=True)
     profile_pic    = models.ImageField(upload_to=profile_pic_path, blank=True, null=True)
@@ -307,6 +313,22 @@ class User(AbstractUser, TenantModel):
     @property
     def is_school_staff(self):
         return self.role in self.STAFF_ROLES
+
+    @property
+    def is_leader(self):
+        return self.role in self.LEADERSHIP_ROLES
+
+    def can(self, code):
+        """Whether this user holds a school permission, e.g. user.can('students.view_all').
+        See core/permissions.py."""
+        from .permissions import has_perm
+        return has_perm(self, code)
+
+    @property
+    def role_label(self):
+        """The title the school uses, e.g. 'Headmistress' or 'Principal', else the role name."""
+        leader = getattr(self, 'leader', None) if self.role in self.LEADERSHIP_ROLES else None
+        return (leader.title if leader and leader.title else '') or self.get_role_display()
 
     @property
     def is_locked(self):
@@ -375,9 +397,70 @@ class Accountant(TenantModel):
         return self.user.display_name
 
 
+# ── School leadership profile ─────────────────────────────
+class Leader(TenantModel):
+    """A school owner, headteacher or academic coordinator whose main job is leadership.
+    The position sets their role (and so their default permissions). The title is only
+    what the school calls them: Headmaster, Headmistress and Principal have the same access."""
+    POSITIONS = (
+        ('owner',       'School owner / Proprietor'),
+        ('head',        'Headteacher (Headmaster, Headmistress or Principal)'),
+        ('coordinator', 'Academic coordinator / Head of department'),
+    )
+    HEAD_TITLES = ('Headmaster', 'Headmistress', 'Principal', 'Head teacher')
+
+    user        = models.OneToOneField(User, on_delete=models.CASCADE)
+    position    = models.CharField(max_length=20, choices=POSITIONS)
+    title       = models.CharField(max_length=60, blank=True,
+                                   help_text='What the school calls this person, e.g. Headmistress or Principal.')
+    department  = models.CharField(max_length=80, blank=True, help_text='For a head of department, e.g. Sciences.')
+    sections    = models.JSONField(default=list, blank=True,
+                                   help_text='Sections a coordinator looks after, e.g. ["lower_primary"].')
+    employee_id = models.CharField('Staff ID', max_length=20, blank=True, null=True)
+    date_joined = models.DateField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['school', 'employee_id'], name='unique_leader_id_per_school',
+            violation_error_message='Another member of staff in your school already has this staff ID.')]
+
+    def save(self, *args, **kwargs):
+        self._fill_school()
+        if not self.employee_id and self.school_id:
+            from .ids import new_staff_id
+            self.employee_id = new_staff_id(Leader, self.school, 'L')
+        super().save(*args, **kwargs)
+
+    @property
+    def section_labels(self):
+        from .structure import SECTION_LABELS
+        return [SECTION_LABELS.get(s, s) for s in (self.sections or [])]
+
+    def __str__(self):
+        return self.user.display_name
+
+
 # ── Student Profile ───────────────────────────────────────
 class Student(TenantModel):
     GENDERS = (('female', 'Female'), ('male', 'Male'))
+    # Where the pupil is in their school life. Their identity (name, IDs) never changes;
+    # where they are enrolled each year is kept separately in Enrollment.
+    APPLICANT, ACTIVE, PROMOTED, REPEATING = 'applicant', 'active', 'promoted', 'repeating'
+    TRANSFERRED, WITHDRAWN, GRADUATED, SUSPENDED, ARCHIVED = 'transferred', 'withdrawn', 'graduated', 'suspended', 'archived'
+    STATUSES = (
+        (APPLICANT,   'Applicant'),
+        (ACTIVE,      'Active'),
+        (PROMOTED,    'Promoted'),
+        (REPEATING,   'Repeating'),
+        (TRANSFERRED, 'Transferred'),
+        (WITHDRAWN,   'Withdrawn'),
+        (GRADUATED,   'Graduated / Completed'),
+        (SUSPENDED,   'Suspended'),
+        (ARCHIVED,    'Archived'),
+    )
+    ON_ROLL = (ACTIVE, PROMOTED, REPEATING, SUSPENDED)       # counts as a pupil of the school
+    IN_CLASS = (ACTIVE, PROMOTED, REPEATING)                 # shows on class lists and registers
+    LEFT = (TRANSFERRED, WITHDRAWN, GRADUATED)               # has left; records are kept
     BLOOD_GROUPS = [(g, g) for g in ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')]
 
     user             = models.OneToOneField(User, on_delete=models.CASCADE)
@@ -414,6 +497,18 @@ class Student(TenantModel):
     allergies        = models.CharField('Allergies', max_length=200, blank=True)
     medical_notes    = models.TextField('Medical notes', blank=True,
                                         help_text='Conditions, medication or anything a teacher should know')
+
+    # Lifecycle. Changing status never deletes anything; every change is kept in StudentStatusChange.
+    status             = models.CharField(max_length=12, choices=STATUSES, default=ACTIVE, db_index=True)
+    status_changed_at  = models.DateTimeField(blank=True, null=True)
+    left_on            = models.DateField('Date left', blank=True, null=True,
+                                          help_text='Transfer, withdrawal or completion date')
+    leaving_reason     = models.CharField(max_length=200, blank=True)
+    destination_school = models.CharField('Destination school', max_length=120, blank=True)
+    final_class        = models.ForeignKey('core.Class', on_delete=models.SET_NULL, null=True, blank=True,
+                                           related_name='+', help_text='Last class, for leavers and graduates')
+    archived_at        = models.DateTimeField(blank=True, null=True)
+    archived_by        = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
 
     class Meta:
         constraints = [
@@ -458,6 +553,14 @@ class Student(TenantModel):
         e = self.current_enrollment
         return e.class_name if e else None
 
+    @property
+    def is_on_roll(self):
+        return self.status in self.ON_ROLL
+
+    @property
+    def has_left(self):
+        return self.status in self.LEFT or self.status == self.ARCHIVED
+
     def __str__(self):
         return f"{self.user.display_name} ({self.admission_number})"
 
@@ -484,8 +587,12 @@ CLASS_LEVELS = (
 
 
 class Class(TenantModel):
+    """A class in one school. Its name is made from the standard structure in core/structure.py
+    (section, class level, stream). A class can belong to one academic year; classes created
+    before academic years were added have none and are used across years."""
     LEVELS = CLASS_LEVELS
     LEVEL_ORDER = {key: i for i, (key, _) in enumerate(LEVELS)}
+    SECTIONS = CLASS_SECTIONS
 
     name          = models.CharField(max_length=50)        # e.g. "JHS 2"
     level         = models.CharField(max_length=10, choices=LEVELS, default='',
@@ -493,9 +600,20 @@ class Class(TenantModel):
     grade_level   = models.IntegerField(help_text="Year within the level, e.g. 2 for KG 2 or JHS 2.")
     class_teacher = models.ForeignKey(Teacher, on_delete=models.SET_NULL, null=True, blank=True,
                                       help_text="Takes the daily morning register.")
+    section       = models.CharField(max_length=20, choices=SECTIONS, blank=True, editable=False)
+    stream        = models.CharField(max_length=10, blank=True)
+    academic_session = models.ForeignKey('core.AcademicSession', on_delete=models.PROTECT, null=True, blank=True,
+                                         related_name='classes', verbose_name='Academic year')
+    room          = models.CharField('Classroom', max_length=40, blank=True)
+    capacity      = models.PositiveIntegerField(blank=True, null=True)
+    is_active     = models.BooleanField('Active', default=True,
+                                        help_text='Inactive classes keep their history but are hidden from new work.')
 
     class Meta:
         verbose_name_plural = "Classes"
+        constraints = [models.UniqueConstraint(
+            fields=['school', 'academic_session', 'name'], name='unique_class_name_per_school_year',
+            violation_error_message='Your school already has a class with this name in this academic year.')]
         # Creche → Nursery → KG → Primary → JHS, then year, then name
         ordering = [models.Case(*[models.When(level=key, then=i) for i, (key, _) in enumerate(CLASS_LEVELS)],
                                 output_field=models.IntegerField()), 'grade_level', 'name']
@@ -507,6 +625,23 @@ class Class(TenantModel):
     @property
     def sort_key(self):
         return (self.LEVEL_ORDER.get(self.level, 99), self.grade_level, self.name)
+
+    @property
+    def level_code(self):
+        from .structure import code_for
+        return code_for(self.level, self.grade_level)
+
+    @property
+    def journey_order(self):
+        from .structure import order_of
+        return order_of(self.level, self.grade_level)
+
+    @property
+    def label(self):
+        """Name plus academic year, for lists where several years appear: 'JHS 1A · 2026/2027'."""
+        if self.academic_session_id:
+            return f"{self.name} · {self.academic_session.name}"
+        return self.name
 
     @staticmethod
     def guess_level(name):
@@ -523,8 +658,10 @@ class Class(TenantModel):
         return 'primary'
 
     def save(self, *args, **kwargs):
+        from .structure import section_for
         if not self.level:
             self.level = self.guess_level(self.name)
+        self.section = section_for(self.level, self.grade_level)
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -549,13 +686,40 @@ class Subject(TenantModel):
 
 # ── Enrollment (Student ↔ Class) ──────────────────────────
 class Enrollment(TenantModel):
+    """One pupil in one class for one academic year. A new year means a new row: promotion
+    never overwrites the class a pupil was in before."""
+    ACTIVE, PROMOTED, REPEATED, COMPLETED = 'active', 'promoted', 'repeated', 'completed'
+    TRANSFERRED, WITHDRAWN, MOVED = 'transferred', 'withdrawn', 'moved'
+    STATUSES = (
+        (ACTIVE,      'Enrolled'),
+        (PROMOTED,    'Promoted'),
+        (REPEATED,    'Repeating the class'),
+        (MOVED,       'Moved to another class'),
+        (COMPLETED,   'Completed school'),
+        (TRANSFERRED, 'Transferred out'),
+        (WITHDRAWN,   'Withdrawn'),
+    )
+    LEFT = (TRANSFERRED, WITHDRAWN)          # left during the year: off the class list
+
     student       = models.ForeignKey(Student, on_delete=models.CASCADE)
     class_name    = models.ForeignKey(Class, on_delete=models.CASCADE)
     session       = models.CharField(max_length=20)        # e.g. "2026/2027"
     date_enrolled = models.DateField(auto_now_add=True)
+    status        = models.CharField(max_length=12, choices=STATUSES, default=ACTIVE, db_index=True)
+    ended_on      = models.DateField(blank=True, null=True)
+    outcome_note  = models.CharField(max_length=200, blank=True)
+    promoted_from = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True,
+                                      related_name='next_enrollments')
+    decided_by    = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
 
     class Meta:
         unique_together = ('student', 'class_name', 'session')
+
+    def clean(self):
+        if self.class_name_id and self.class_name.academic_session_id and self.session \
+                and self.session != self.class_name.academic_session.name:
+            raise ValidationError(f"{self.class_name.name} is a class for {self.class_name.academic_session.name}, "
+                                  f"so the academic year must be {self.class_name.academic_session.name}.")
 
     def __str__(self):
         return f"{self.student} → {self.class_name} ({self.session})"
@@ -683,6 +847,16 @@ class Grade(TenantModel):
         ('term2', 'Term 2'),
         ('term3', 'Term 3'),
     )
+    # Scores are percentages (0-100). Different kinds of assessment are kept apart and never
+    # averaged together.
+    ASSESSMENT_TYPES = (
+        ('term',        'Term result'),
+        ('class_score', 'Class score (continuous assessment)'),
+        ('mid_term',    'Mid-term test'),
+        ('exam',        'End-of-term examination'),
+        ('mock',        'Mock examination'),
+    )
+    EXAM_TYPES = ('exam', 'mock')
     student      = models.ForeignKey(Student, on_delete=models.CASCADE)
     subject      = models.ForeignKey(Subject, on_delete=models.CASCADE)
     term         = models.CharField(max_length=10, choices=TERMS)
@@ -692,11 +866,28 @@ class Grade(TenantModel):
     )
     grade_letter = models.CharField(max_length=2, blank=True)
     remarks      = models.TextField(blank=True)
+    # The academic year and class the result belongs to, kept on the result itself so it
+    # stays right after the pupil moves on. Empty session = recorded before years were kept.
+    session         = models.CharField('Academic year', max_length=20, blank=True, db_index=True)
+    class_name      = models.ForeignKey(Class, on_delete=models.SET_NULL, null=True, blank=True,
+                                        related_name='grades_recorded', verbose_name='Class')
+    assessment_type = models.CharField(max_length=12, choices=ASSESSMENT_TYPES, default='term')
+    recorded_by     = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    updated_at      = models.DateTimeField(auto_now=True, null=True)
 
     class Meta:
-        unique_together = ('student', 'subject', 'term')
+        unique_together = ('student', 'subject', 'term', 'session', 'assessment_type')
 
     def save(self, *args, **kwargs):
+        if self.subject_id and not self.class_name_id:
+            self.class_name_id = self.subject.class_name_id
+        if not self.session and self.subject_id:
+            klass = self.subject.class_name
+            if klass.academic_session_id:
+                self.session = klass.academic_session.name
+            else:
+                current = AcademicSession.current()
+                self.session = current.name if current else ''
         score = float(self.score)
         if score >= 90:   self.grade_letter = 'A+'
         elif score >= 80: self.grade_letter = 'A'
@@ -788,6 +979,8 @@ class AcademicSession(TenantModel):
     name         = models.CharField(max_length=20)      # e.g. "2026/2027"
     current_term = models.CharField(max_length=10, choices=Grade.TERMS, default='term1')
     is_current   = models.BooleanField(default=False)
+    start_date   = models.DateField(blank=True, null=True)
+    end_date     = models.DateField(blank=True, null=True)
 
     class Meta:
         ordering = ['-name']
@@ -805,8 +998,41 @@ class AcademicSession(TenantModel):
     def current(cls):
         return cls.objects.filter(is_current=True).first()
 
+    def clean(self):
+        if self.start_date and self.end_date and self.end_date <= self.start_date:
+            raise ValidationError('The academic year must end after it starts.')
+
     def __str__(self):
         return f"{self.name}{' (current)' if self.is_current else ''}"
+
+
+class AcademicTerm(TenantModel):
+    """The dates of one term in an academic year. Optional: when dates are set, attendance is
+    shown term by term in a student's history."""
+    session    = models.ForeignKey(AcademicSession, on_delete=models.CASCADE, related_name='terms',
+                                   verbose_name='Academic year')
+    term       = models.CharField(max_length=10, choices=Grade.TERMS)
+    start_date = models.DateField()
+    end_date   = models.DateField()
+
+    class Meta:
+        ordering = ['-session__name', 'term']
+        unique_together = ('session', 'term')
+
+    def clean(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError('The term must end after it starts.')
+        if self.session_id and self.start_date and self.end_date:
+            s = self.session
+            if (s.start_date and self.start_date < s.start_date) or (s.end_date and self.end_date > s.end_date):
+                raise ValidationError(f'The term must fall inside the {s.name} academic year.')
+            clash = AcademicTerm.objects.filter(session=s, start_date__lte=self.end_date,
+                                                end_date__gte=self.start_date).exclude(pk=self.pk)
+            if clash.exists():
+                raise ValidationError(f'These dates overlap {clash.first().get_term_display()}.')
+
+    def __str__(self):
+        return f"{self.session.name} · {self.get_term_display()}"
 
 
 # ══════════════════════════════════════════════════════════
@@ -834,6 +1060,24 @@ class SchoolSettings(TenantModel):
     lockout_minutes      = models.PositiveIntegerField(default=15, validators=[MinValueValidator(1), MaxValueValidator(1440)])
     session_timeout_minutes = models.PositiveIntegerField(default=30, validators=[MinValueValidator(5), MaxValueValidator(720)],
                                                           verbose_name='Sign out after this many idle minutes')
+
+    # Promotion rules (used to suggest a decision; staff always decide)
+    promotion_pass_mark  = models.PositiveIntegerField(
+        default=50, validators=[MaxValueValidator(100)], verbose_name='Promotion pass mark (%)',
+        help_text='A pupil whose average term result for the year is at least this is suggested for promotion.')
+    promotion_min_attendance = models.PositiveIntegerField(
+        default=0, validators=[MaxValueValidator(100)], verbose_name='Minimum attendance for promotion (%)',
+        help_text='0 means attendance is not used.')
+    require_promotion_approval = models.BooleanField(
+        default=True, verbose_name='Promotion lists need approval',
+        help_text='Someone with the "Approve promotion lists" permission, other than the person who prepared the list, must approve it.')
+    # Data retention (records are archived, never deleted automatically)
+    archive_leavers_after_years = models.PositiveIntegerField(
+        blank=True, null=True, validators=[MaxValueValidator(100)], verbose_name='Archive leavers after (years)',
+        help_text='Leave empty to keep leavers\' records unarchived.')
+    retention_review_after_years = models.PositiveIntegerField(
+        blank=True, null=True, validators=[MaxValueValidator(100)], verbose_name='Review archived records after (years)',
+        help_text='Archived records older than this are listed for a retention review. Nothing is deleted automatically.')
 
     class Meta:
         verbose_name_plural = 'School settings'
@@ -1020,6 +1264,175 @@ class Message(TenantModel):
 
     def __str__(self):
         return f"{self.sender} → {self.recipient}: {self.subject}"
+
+
+# ══════════════════════════════════════════════════════════
+#   PERMISSIONS (see core/permissions.py)
+# ══════════════════════════════════════════════════════════
+class StaffResponsibility(TenantModel):
+    """An extra responsibility held by a member of staff, e.g. a teacher who is also Head of
+    Lower Primary. Ending it keeps the row, so it is clear who held it and when."""
+    KINDS = (
+        ('owner',       'School owner / Proprietor'),
+        ('head',        'Headteacher (Headmaster, Headmistress or Principal)'),
+        ('coordinator', 'Academic coordinator / Head of department'),
+        ('bursar',      'Bursar duties'),
+    )
+    user       = models.ForeignKey(User, on_delete=models.CASCADE, related_name='responsibilities')
+    kind       = models.CharField(max_length=20, choices=KINDS)
+    title      = models.CharField(max_length=60, blank=True, help_text='e.g. Head of Lower Primary')
+    sections   = models.JSONField(default=list, blank=True)
+    is_active  = models.BooleanField(default=True)
+    granted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    granted_at = models.DateTimeField(auto_now_add=True)
+    ended_at   = models.DateTimeField(blank=True, null=True)
+    ended_by   = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        ordering = ['-is_active', '-granted_at']
+        verbose_name_plural = 'Staff responsibilities'
+
+    def __str__(self):
+        return f"{self.user.display_name} · {self.title or self.get_kind_display()}"
+
+
+class PermissionGrant(TenantModel):
+    """A permission the school gave (allow) or withheld (deny) for one person, on top of
+    their role and responsibilities."""
+    user       = models.ForeignKey(User, on_delete=models.CASCADE, related_name='permission_grants')
+    code       = models.CharField(max_length=40)
+    allow      = models.BooleanField(default=True)
+    reason     = models.CharField(max_length=200, blank=True)
+    granted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('user', 'code')
+
+    def __str__(self):
+        return f"{self.user.display_name}: {'+' if self.allow else '−'}{self.code}"
+
+
+# ══════════════════════════════════════════════════════════
+#   STUDENT LIFECYCLE AND ACADEMIC RECORDS
+# ══════════════════════════════════════════════════════════
+class StudentStatusChange(TenantModel):
+    """One change to a pupil's status. Rows are only added, never edited."""
+    student        = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='status_changes')
+    old_status     = models.CharField(max_length=12, choices=Student.STATUSES)
+    new_status     = models.CharField(max_length=12, choices=Student.STATUSES)
+    effective_date = models.DateField()
+    reason         = models.CharField(max_length=200, blank=True)
+    destination_school = models.CharField(max_length=120, blank=True)
+    changed_by     = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    changed_at     = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-changed_at', '-pk']
+
+    def __str__(self):
+        return f"{self.student} · {self.get_old_status_display()} → {self.get_new_status_display()}"
+
+
+class PromotionBatch(TenantModel):
+    """A promotion list for one class, from one academic year to the next.
+    Draft → submitted → approved (applied) or returned."""
+    DRAFT, SUBMITTED, APPLIED, RETURNED = 'draft', 'submitted', 'applied', 'returned'
+    STATES = ((DRAFT, 'Draft'), (SUBMITTED, 'Waiting for approval'), (APPLIED, 'Approved and applied'),
+              (RETURNED, 'Returned for changes'))
+    from_session = models.ForeignKey(AcademicSession, on_delete=models.PROTECT, related_name='+')
+    to_session   = models.ForeignKey(AcademicSession, on_delete=models.PROTECT, related_name='+')
+    from_class   = models.ForeignKey(Class, on_delete=models.PROTECT, related_name='promotion_batches')
+    state        = models.CharField(max_length=10, choices=STATES, default=DRAFT)
+    note         = models.CharField(max_length=200, blank=True)
+    created_by   = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    created_at   = models.DateTimeField(auto_now_add=True)
+    submitted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    submitted_at = models.DateTimeField(blank=True, null=True)
+    approved_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    approved_at  = models.DateTimeField(blank=True, null=True)
+    review_note  = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+        verbose_name_plural = 'Promotion batches'
+
+    @property
+    def editable(self):
+        return self.state in (self.DRAFT, self.RETURNED)
+
+    def __str__(self):
+        return f"{self.from_class.name} · {self.from_session.name} → {self.to_session.name}"
+
+
+class PromotionDecision(TenantModel):
+    PROMOTE, REPEAT, MOVE, GRADUATE, LEAVE = 'promote', 'repeat', 'move', 'graduate', 'leave'
+    DECISIONS = (
+        (PROMOTE,  'Promote'),
+        (REPEAT,   'Repeat the class'),
+        (MOVE,     'Move to another class (skip or change)'),
+        (GRADUATE, 'Completed school (graduate)'),
+        (LEAVE,    'Not continuing (withdrawn)'),
+    )
+    batch          = models.ForeignKey(PromotionBatch, on_delete=models.CASCADE, related_name='decisions')
+    student        = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='promotion_decisions')
+    enrollment     = models.ForeignKey(Enrollment, on_delete=models.CASCADE, related_name='+')
+    recommendation = models.CharField(max_length=10, choices=DECISIONS, blank=True)
+    recommendation_reason = models.CharField(max_length=200, blank=True)
+    average        = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True)
+    attendance     = models.PositiveIntegerField(blank=True, null=True)
+    decision       = models.CharField(max_length=10, choices=DECISIONS, blank=True)
+    target_class   = models.ForeignKey(Class, on_delete=models.PROTECT, null=True, blank=True, related_name='+')
+    note           = models.CharField(max_length=200, blank=True)
+    new_enrollment = models.ForeignKey(Enrollment, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        unique_together = ('batch', 'student')
+
+    def __str__(self):
+        return f"{self.student} · {self.get_decision_display() or 'undecided'}"
+
+
+class StudentTermReport(TenantModel):
+    """Comments for one pupil for one term, and their class position where the school records it."""
+    student      = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='term_reports')
+    session      = models.CharField('Academic year', max_length=20)
+    term         = models.CharField(max_length=10, choices=Grade.TERMS)
+    class_name   = models.ForeignKey(Class, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    teacher_comment = models.TextField('Class teacher\'s comment', blank=True)
+    head_comment    = models.TextField('Headteacher\'s comment', blank=True)
+    conduct      = models.CharField(max_length=80, blank=True)
+    position     = models.PositiveIntegerField('Class position', blank=True, null=True)
+    position_out_of = models.PositiveIntegerField('Out of', blank=True, null=True)
+    recorded_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    updated_at   = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('student', 'session', 'term')
+        ordering = ['-session', '-term']
+
+    def clean(self):
+        if self.position and self.position_out_of and self.position > self.position_out_of:
+            raise ValidationError('The position can\'t be more than the class size.')
+
+
+class StudentAward(TenantModel):
+    CATEGORIES = (('academic', 'Academic'), ('sports', 'Sports'), ('arts', 'Arts & culture'),
+                  ('leadership', 'Leadership'), ('conduct', 'Conduct'), ('other', 'Other'))
+    student     = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='awards')
+    title       = models.CharField(max_length=120)
+    category    = models.CharField(max_length=12, choices=CATEGORIES, default='academic')
+    awarded_on  = models.DateField()
+    session     = models.CharField('Academic year', max_length=20, blank=True)
+    description = models.CharField(max_length=255, blank=True)
+    recorded_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    created_at  = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-awarded_on', '-pk']
+
+    def __str__(self):
+        return f"{self.student} · {self.title}"
 
 
 # ══════════════════════════════════════════════════════════

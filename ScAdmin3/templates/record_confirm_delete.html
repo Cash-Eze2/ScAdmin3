@@ -1,14 +1,19 @@
 {% extends "page_base.html" %}
 {% load scadmin %}
-{% block title %}Delete {{ cfg.singular }}{% endblock %}
-{% block page_title %}Delete {{ cfg.singular }}?{% endblock %}
+{% block title %}{% if archive %}Archive{% else %}Delete{% endif %} {{ cfg.singular }}{% endblock %}
+{% block page_title %}{% if archive %}Archive{% else %}Delete{% endif %} {{ cfg.singular }}?{% endblock %}
 {% block content %}
 <div class="card form-card">
+  {% if archive %}
+  <p>You're about to archive <strong>{{ object }}</strong>.</p>
+  <div class="alert info">{% icon 'alert' %} They leave class lists and can no longer sign in. Their results, attendance, payments and class history are all kept, and the record can be restored from their history page.</div>
+  {% else %}
   <p>You're about to delete <strong>{{ object }}</strong>.</p>
-  {% if cfg.delete_user %}<div class="alert warning">{% icon 'alert' %} This also removes their sign-in and everything linked to them (grades, attendance, payments). It can't be undone.</div>{% endif %}
+  {% if cfg.delete_user %}<div class="alert warning">{% icon 'alert' %} This also removes their sign-in and everything linked to them. It can't be undone.</div>{% endif %}
+  {% endif %}
   <form method="post">{% csrf_token %}
     <div class="form-actions">
-      <button class="btn btn-danger">{% icon 'trash' %} Yes, delete</button>
+      <button class="btn btn-danger">{% if archive %}Yes, archive{% else %}{% icon 'trash' %} Yes, delete{% endif %}</button>
       <a href="{% url 'record_list' kind %}" class="btn btn-ghost">Cancel</a>
     </div>
   </form>

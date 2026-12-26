@@ -17,15 +17,16 @@ from .models import (
     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeePayment, FeeStructure, Timetable, AcademicSession, SchoolSettings, AuditLog,
     IdentityVerification, Announcement, Assignment, Submission, Message, School,
-    AttendanceChange, AttendanceCorrection,
+    AttendanceChange, AttendanceCorrection, AcademicTerm, Leader,
 )
 from .forms import (
     StudentForm, AdmissionForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
     FeeStructureForm, FeePaymentForm, TimetableForm, AcademicSessionForm, ProfileForm,
     SchoolSettingsForm, IdentityForm, RejectForm, AnnouncementForm, AssignmentForm,
-    SubmissionForm, MessageForm, MessageEditForm,
+    SubmissionForm, MessageForm, MessageEditForm, AcademicTermForm, LeaderForm,
 )
 from .identity import run_check
+from .permissions import has_any
 from .security import audit, id_verification_required, two_factor_required
 # Re-exported so existing imports (and urls.py) keep working
 from .auth_views import redirect_by_role, user_login, user_logout  # noqa: F401
@@ -74,12 +75,22 @@ def latest_enrollment(student):
 
 
 def class_students(class_obj):
-    """Students enrolled in a class for the current session."""
-    qs = Student.objects.filter(enrollment__class_name=class_obj).select_related('user')
+    """Students in a class for the current session: not those who transferred out or were
+    withdrawn during the year, and not leavers or archived pupils."""
+    enrolled = Enrollment.objects.filter(class_name=class_obj).exclude(status__in=Enrollment.LEFT)
     session = current_session_name()
     if session:
-        qs = qs.filter(enrollment__session=session)
-    return qs.distinct().order_by('user__last_name', 'user__first_name')
+        enrolled = enrolled.filter(session=session)
+    return (Student.objects.filter(pk__in=enrolled.values('student_id'), status__in=Student.IN_CLASS)
+            .select_related('user').order_by('user__last_name', 'user__first_name'))
+
+
+def this_year_grades():
+    """Term results for the current academic year (and results recorded before years were kept),
+    so a term's average never mixes in last year's results."""
+    qs = Grade.objects.filter(assessment_type='term')
+    session = current_session_name()
+    return qs.filter(session__in=(session, '')) if session else qs
 
 
 def fee_summary(student):
@@ -128,7 +139,7 @@ def sort_classes(classes):
 
 
 def average_score(student, term=None):
-    qs = Grade.objects.filter(student=student)
+    qs = this_year_grades().filter(student=student)
     if term:
         qs = qs.filter(term=term)
     avg = qs.aggregate(a=Avg('score'))['a']
@@ -140,7 +151,7 @@ def class_position(student, term):
     klass = student.current_class
     if not klass:
         return None, None
-    averages = (Grade.objects.filter(student__in=class_students(klass), term=term)
+    averages = (this_year_grades().filter(student__in=class_students(klass), term=term)
                 .values('student').annotate(a=Avg('score')).order_by('-a'))
     ranked = [row['student'] for row in averages]
     if student.pk not in ranked:
@@ -311,7 +322,7 @@ def teacher_dashboard(request):
 
     performance = []
     for s in subjects:
-        avg = Grade.objects.filter(subject=s, term=current_term()).aggregate(a=Avg('score'))['a']
+        avg = this_year_grades().filter(subject=s, term=current_term()).aggregate(a=Avg('score'))['a']
         performance.append({'label': f"{s.name} · {s.class_name}", 'pct': round(float(avg)) if avg is not None else None})
 
     register_taken = bool(my_class) and DailyAttendance.objects.filter(class_name=my_class, date=today).exists()
@@ -347,7 +358,7 @@ def student_snapshot(student):
     klass = student.current_class
     total, paid, balance = fee_summary(student)
     position, class_size = class_position(student, term)
-    grades = Grade.objects.filter(student=student, term=term).select_related('subject')
+    grades = this_year_grades().filter(student=student, term=term).select_related('subject')
     best = max(grades, key=lambda g: g.score, default=None)
     homework = []
     if klass:
@@ -437,49 +448,59 @@ RECORDS = {
         'search': ['user__first_name', 'user__last_name', 'user__username', 'admission_number', 'student_id',
                    'guardian_name', 'guardian_phone'],
         'order': ['user__last_name', 'user__first_name'], 'class_filter': 'enrollment__class_name',
+        'perms': ('students.manage',), 'status_filter': True, 'archive_not_delete': True,
     },
     'teachers': {
         **PERSON, 'model': Teacher, 'form': TeacherForm, 'title': 'Teachers', 'singular': 'teacher',
         'columns': [('Name', 'user.display_name'), ('Staff ID', 'employee_id'),
                     ('Qualification', 'qualification'), ('Phone', 'user.phone_number')],
         'search': ['user__first_name', 'user__last_name', 'user__username', 'employee_id'],
-        'order': ['user__last_name', 'user__first_name'], 'show_id': True,
+        'order': ['user__last_name', 'user__first_name'], 'show_id': True, 'perms': ('staff.manage',),
+    },
+    'leaders': {
+        **PERSON, 'model': Leader, 'form': LeaderForm, 'title': 'School leadership', 'singular': 'leader',
+        'columns': [('Name', 'user.display_name'), ('Position', 'position'), ('Title', 'title'),
+                    ('Staff ID', 'employee_id'), ('Phone', 'user.phone_number')],
+        'search': ['user__first_name', 'user__last_name', 'employee_id', 'title'],
+        'order': ['position', 'user__last_name'], 'show_id': True, 'perms': ('leadership.appoint',),
     },
     'accountants': {
         **PERSON, 'model': Accountant, 'form': AccountantForm, 'title': 'Accountants', 'singular': 'accountant',
         'columns': [('Name', 'user.display_name'), ('Staff ID', 'employee_id'), ('Phone', 'user.phone_number')],
         'search': ['user__first_name', 'user__last_name', 'employee_id'],
-        'order': ['user__last_name'], 'show_id': True,
+        'order': ['user__last_name'], 'show_id': True, 'perms': ('staff.manage',),
     },
     'parents': {
         **PERSON, 'model': Parent, 'form': ParentForm, 'title': 'Parents & guardians', 'singular': 'parent',
         'columns': [('Name', 'user.display_name'), ('Relationship', 'relationship'),
                     ('Children', 'children'), ('Phone', 'user.phone_number')],
         'search': ['user__first_name', 'user__last_name', 'user__phone_number'],
-        'order': ['user__last_name'], 'show_id': True,
+        'order': ['user__last_name'], 'show_id': True, 'perms': ('students.manage',),
     },
     'classes': {
         'model': Class, 'form': ClassForm, 'title': 'Classes', 'singular': 'class',
-        'columns': [('Name', 'name'), ('Level', 'level'), ('Year', 'grade_level'), ('Class teacher', 'class_teacher')],
-        'search': ['name'], 'order': [],
+        'columns': [('Name', 'name'), ('Section', 'section'), ('Level', 'level'), ('Year', 'grade_level'),
+                    ('Academic year', 'academic_session.name'), ('Class teacher', 'class_teacher'), ('Active', 'is_active')],
+        'search': ['name', 'stream', 'room'], 'order': [], 'perms': ('academics.manage',),
     },
     'subjects': {
         'model': Subject, 'form': SubjectForm, 'title': 'Subjects', 'singular': 'subject',
         'columns': [('Name', 'name'), ('Code', 'code'), ('Class', 'class_name'), ('Teacher', 'teacher')],
         'search': ['name', 'code'], 'order': ['class_name__name', 'name'], 'class_filter': 'class_name',
+        'perms': ('academics.manage',),
     },
     'enrollments': {
         'model': Enrollment, 'form': EnrollmentForm, 'title': 'Enrollments', 'singular': 'enrollment',
         'columns': [('Student', 'student.user.display_name'), ('Class', 'class_name'),
-                    ('Session', 'session'), ('Date enrolled', 'date_enrolled')],
+                    ('Session', 'session'), ('Date enrolled', 'date_enrolled'), ('Status', 'status')],
         'search': ['student__user__first_name', 'student__user__last_name', 'class_name__name', 'session'],
-        'order': ['-session', 'class_name__name'], 'class_filter': 'class_name',
+        'order': ['-session', 'class_name__name'], 'class_filter': 'class_name', 'perms': ('students.manage',),
     },
     'fee-structures': {
         'model': FeeStructure, 'form': FeeStructureForm, 'title': 'Fee structures', 'singular': 'fee',
         'columns': [('Class', 'class_name'), ('Term', 'term'), ('Amount', 'amount'), ('Description', 'description')],
         'search': ['class_name__name'], 'order': ['class_name__name', 'term'], 'money': ['Amount'],
-        'roles': ('admin', 'accountant'), 'class_filter': 'class_name',
+        'perms': ('fees.manage',), 'class_filter': 'class_name',
     },
     'payments': {
         'model': FeePayment, 'form': FeePaymentForm, 'title': 'Fee payments', 'singular': 'payment',
@@ -487,20 +508,26 @@ RECORDS = {
                     ('Fee', 'fee_structure'), ('Amount paid', 'amount_paid'), ('Method', 'method'), ('Date', 'date')],
         'search': ['receipt_number', 'reference', 'student__user__first_name', 'student__user__last_name'],
         'order': ['-date', '-id'], 'receipt': True, 'money': ['Amount paid'],
-        'roles': ('admin', 'accountant'), 'class_filter': 'fee_structure__class_name',
+        'perms': ('fees.manage',), 'class_filter': 'fee_structure__class_name',
     },
     'timetable': {
         'model': Timetable, 'form': TimetableForm, 'title': 'Timetable', 'singular': 'lesson',
         'columns': [('Class', 'class_name'), ('Day', 'day'), ('Start', 'start_time'),
                     ('End', 'end_time'), ('Subject', 'subject.name')],
         'search': ['class_name__name', 'subject__name'], 'order': ['class_name__name', 'day', 'start_time'],
-        'class_filter': 'class_name',
+        'class_filter': 'class_name', 'perms': ('academics.manage',),
     },
     'sessions': {
-        'model': AcademicSession, 'form': AcademicSessionForm, 'title': 'Academic sessions',
-        'singular': 'session',
-        'columns': [('Session', 'name'), ('Current term', 'current_term'), ('Current?', 'is_current')],
-        'search': ['name'], 'order': ['-name'],
+        'model': AcademicSession, 'form': AcademicSessionForm, 'title': 'Academic years',
+        'singular': 'academic year',
+        'columns': [('Academic year', 'name'), ('Starts', 'start_date'), ('Ends', 'end_date'),
+                    ('Current term', 'current_term'), ('Current?', 'is_current')],
+        'search': ['name'], 'order': ['-name'], 'perms': ('academics.manage',), 'protected': True,
+    },
+    'terms': {
+        'model': AcademicTerm, 'form': AcademicTermForm, 'title': 'Term dates', 'singular': 'term',
+        'columns': [('Academic year', 'session.name'), ('Term', 'term'), ('Starts', 'start_date'), ('Ends', 'end_date')],
+        'search': ['session__name'], 'order': ['-session__name', 'term'], 'perms': ('academics.manage',),
     },
 }
 
@@ -509,7 +536,8 @@ def get_record_config(request, kind):
     if kind not in RECORDS:
         raise Http404("Unknown record type")
     cfg = RECORDS[kind]
-    if request.user.role not in cfg.get('roles', ('admin',)):
+    # Permissions decide access (see core/permissions.py); every school admin holds them all.
+    if not has_any(request.user, *cfg.get('perms', ('school.settings',))):
         raise PermissionDenied
     return cfg
 
@@ -531,6 +559,15 @@ def record_list(request, kind):
     class_id = request.GET.get('class', '')
     if class_id and cfg.get('class_filter'):
         qs = qs.filter(**{cfg['class_filter']: class_id}).distinct()
+    status = request.GET.get('status', '')
+    if cfg.get('status_filter'):
+        # Archived pupils are hidden unless asked for; their records are all kept.
+        if status in dict(Student.STATUSES):
+            qs = qs.filter(status=status)
+        elif status == 'left':
+            qs = qs.filter(status__in=Student.LEFT)
+        elif status != 'all':
+            qs = qs.exclude(status=Student.ARCHIVED)
 
     headers = [label for label, _ in cfg['columns']]
     if request.GET.get('export') == 'csv':
@@ -549,7 +586,8 @@ def record_list(request, kind):
     return render(request, 'record_list.html', {
         'cfg': cfg, 'kind': kind, 'headers': headers, 'rows': rows, 'page': page, 'q': q,
         'classes': Class.objects.all() if cfg.get('class_filter') else None,
-        'class_id': class_id,
+        'class_id': class_id, 'status': status,
+        'statuses': Student.STATUSES if cfg.get('status_filter') else None,
     })
 
 
@@ -561,7 +599,7 @@ def saved_message(kind, obj, form, pk):
         return (f"{obj.user.display_name} {'saved' if pk else 'admitted'}{where}. "
                 f"Admission No. {obj.admission_number} · Student ID {obj.student_id} · "
                 f"Username {obj.user.username}")
-    if kind in ('teachers', 'accountants'):
+    if kind in ('teachers', 'accountants', 'leaders'):
         return f"{obj.user.display_name} saved. Staff ID {obj.employee_id} · Username {obj.user.username}"
     if kind == 'subjects' and len(getattr(form, 'created', [])) > 1:
         return f"{len(form.created)} subjects added: " + ', '.join(f"{s.class_name} ({s.code})" for s in form.created)
@@ -607,7 +645,7 @@ def record_form(request, kind, pk=None):
     ids = None
     if pk and kind == 'students':
         ids = [('Student ID', instance.student_id), ('Admission No.', instance.admission_number)]
-    elif pk and kind in ('teachers', 'accountants'):
+    elif pk and kind in ('teachers', 'accountants', 'leaders'):
         ids = [('Staff ID', instance.employee_id)]
     return render(request, 'record_form.html', {
         'form': form, 'title': title, 'kind': kind, 'mode': mode, 'ids': ids,
@@ -620,12 +658,26 @@ def record_form(request, kind, pk=None):
 def record_delete(request, kind, pk):
     cfg = get_record_config(request, kind)
     obj = get_object_or_404(cfg['model'], pk=pk)
+    if cfg.get('archive_not_delete'):
+        # A pupil's academic history is never destroyed: "Delete" archives the record.
+        if request.method == 'POST':
+            from .academics import archive_instead_of_delete
+            archive_instead_of_delete(obj, request.user)
+            audit(request, 'Archived student', str(obj), 'warning')
+            messages.success(request, f"{obj.user.display_name} archived. Their records are kept and can be restored.")
+            return redirect('record_list', kind=kind)
+        return render(request, 'record_confirm_delete.html', {'object': obj, 'cfg': cfg, 'kind': kind, 'archive': True})
     if request.method == 'POST':
         label = str(obj)
-        if cfg.get('delete_user'):
-            obj.user.delete()
-        else:
-            obj.delete()
+        from django.db.models import ProtectedError
+        try:
+            if cfg.get('delete_user'):
+                obj.user.delete()
+            else:
+                obj.delete()
+        except ProtectedError:
+            messages.error(request, f"This {cfg['singular']} is used by classes or promotion lists, so it is kept.")
+            return redirect('record_list', kind=kind)
         audit(request, f"Deleted {cfg['singular']}", label, 'warning')
         messages.success(request, f"{cfg['singular'].capitalize()} deleted.")
         return redirect('record_list', kind=kind)
@@ -975,6 +1027,9 @@ def enter_grades(request, subject_id):
     term = request.POST.get('term') or request.GET.get('term') or current_term()
     students = class_students(subject.class_name)
     errors = []
+    # The academic year the results belong to: the class's own year, else the current one.
+    klass = subject.class_name
+    year = klass.academic_session.name if klass.academic_session_id else (current_session_name() or '')
 
     if request.method == 'POST':
         saved = 0
@@ -990,20 +1045,24 @@ def enter_grades(request, subject_id):
             except ValueError:
                 errors.append(f"{student.user.display_name}: score must be 0–100.")
                 continue
-            old = Grade.objects.filter(student=student, subject=subject, term=term).first()
+            old = Grade.objects.filter(student=student, subject=subject, term=term, session=year,
+                                       assessment_type='term').first()
             if old and float(old.score) != score:
                 audit(request, 'Changed grade', f"{student.user.display_name} · {subject.name} · {old.score}→{score:g}", 'warning')
-            Grade.objects.update_or_create(student=student, subject=subject, term=term,
-                                           defaults={'score': score, 'remarks': remarks})
+            Grade.objects.update_or_create(student=student, subject=subject, term=term, session=year,
+                                           assessment_type='term',
+                                           defaults={'score': score, 'remarks': remarks, 'recorded_by': request.user,
+                                                     'class_name': subject.class_name})
             saved += 1
         if not errors:
             audit(request, 'Entered grades', f"{subject} · {dict(Grade.TERMS).get(term)} · {saved} student(s)")
             messages.success(request, f"{saved} grade(s) saved.")
             return redirect(f"{request.path}?term={term}")
 
-    existing = {g.student_id: g for g in Grade.objects.filter(subject=subject, term=term)}
+    this_term = Grade.objects.filter(subject=subject, term=term, session=year, assessment_type='term')
+    existing = {g.student_id: g for g in this_term}
     rows = [(s, existing.get(s.pk)) for s in students]
-    avg = Grade.objects.filter(subject=subject, term=term).aggregate(a=Avg('score'))['a']
+    avg = this_term.aggregate(a=Avg('score'))['a']
     return render(request, 'grades_enter.html', {
         'subject': subject, 'rows': rows, 'term': term, 'terms': Grade.TERMS, 'errors': errors,
         'class_avg': round(float(avg), 1) if avg is not None else None,
@@ -1124,10 +1183,10 @@ def report_card(request, pk=None):
     student = student_for_request(request, pk)
     session = AcademicSession.current()
     term = request.GET.get('term') or current_term()
-    grades = Grade.objects.filter(student=student, term=term).select_related('subject').order_by('subject__name')
+    grades = this_year_grades().filter(student=student, term=term).select_related('subject').order_by('subject__name')
     rows = []
     for g in grades:
-        class_avg = Grade.objects.filter(subject=g.subject, term=term).aggregate(a=Avg('score'))['a']
+        class_avg = this_year_grades().filter(subject=g.subject, term=term).aggregate(a=Avg('score'))['a']
         rows.append((g, round(float(class_avg), 1)))
     average = round(sum(float(g.score) for g in grades) / len(grades), 1) if grades else None
     position, class_size = class_position(student, term)
@@ -1291,9 +1350,9 @@ def announcement_new(request):
 def allowed_recipients(user):
     """Who each role may write to."""
     users = User.objects.filter(is_active=True).exclude(pk=user.pk)
-    if user.role == 'admin':
+    if user.role in ('admin', 'owner', 'head', 'coordinator'):
         return users.order_by('role', 'first_name')
-    admins = Q(role='admin')
+    admins = Q(role__in=('admin', 'owner', 'head', 'coordinator'))
     if user.role == 'accountant':
         return users.filter(admins | Q(role__in=('accountant', 'parent'))).order_by('role', 'first_name')
     if user.role == 'teacher':
@@ -1668,9 +1727,12 @@ def reset_two_factor(request, pk):
 # ══════════════════════════════════════════════════════════
 #   REPORTS & PROFILE
 # ══════════════════════════════════════════════════════════
-@role_required('admin', 'accountant')
+@login_required
 def reports(request):
-    show_attendance = request.user.role == 'admin'      # accountants work with fees only
+    # Fee balances need the financial-reports permission; attendance needs academic reports.
+    if not request.user.can('reports.financial'):
+        raise PermissionDenied
+    show_attendance = request.user.can('reports.academic')      # accountants work with fees only
     rows = []
     for student in Student.objects.select_related('user').order_by('user__last_name'):
         total, paid, balance = fee_summary(student)

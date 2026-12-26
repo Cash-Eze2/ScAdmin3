@@ -1,0 +1,41 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}School overview{% endblock %}
+{% block page_title %}{{ greeting }}, {{ request.user.first_name|default:request.user.username }}{% endblock %}
+{% block page_subtitle %}{{ request.user.role_label }}{% if session %} · {{ session.name }} · {{ session.get_current_term_display }}{% endif %}{% endblock %}
+{% block content %}
+{% if waiting %}
+<div class="alert warning mb">{% icon 'alert' %} {{ waiting|length }} promotion list{{ waiting|length|pluralize }} waiting for approval:
+  {% for b in waiting %}<a class="link" href="{% url 'promotion_detail' b.pk %}">{{ b.from_class.name }} ({{ b.from_session.name }} → {{ b.to_session.name }})</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div>
+{% endif %}
+<section class="grid grid-3 mb">
+  {% if on_roll is not None %}<div class="card stat"><div class="stat-label">{% icon 'users' 'i-sm' %} Pupils on roll</div><div class="stat-value">{{ on_roll }}</div></div>{% endif %}
+  <div class="card stat"><div class="stat-label">{% icon 'clip' 'i-sm' %} Left this year</div>
+    <div class="stat-value">{{ left_total }}</div>
+    <div class="stat-note">{{ leavers.transferred|default:0 }} transferred · {{ leavers.withdrawn|default:0 }} withdrawn · {{ leavers.graduated|default:0 }} completed</div></div>
+  {% if drafts is not None %}<div class="card stat"><div class="stat-label">{% icon 'chart' 'i-sm' %} Promotion lists in progress</div><div class="stat-value">{{ drafts }}</div>
+    <div class="stat-note"><a class="link" href="{% url 'promotion_list' %}">Open promotion</a></div></div>{% endif %}
+</section>
+<div class="card flush mb">
+  <div class="card-head"><span class="card-title">By section</span><span class="faint small" style="margin-left:auto">Term average for {{ session.get_current_term_display|default:"this term" }} · attendance over the last 30 days</span></div>
+  <table class="table stack-sm">
+    <thead><tr><th>Section</th><th>Classes</th><th>Pupils</th><th>Term average</th><th>Attendance</th><th></th></tr></thead>
+    <tbody>{% for s in sections %}
+      <tr><td><strong>{{ s.label }}</strong></td><td data-label="Classes">{{ s.classes }}</td><td data-label="Pupils">{{ s.pupils }}</td>
+        <td data-label="Term average">{% if s.average is not None %}<span class="badge {{ s.average|pct_class }}">{{ s.average }}%</span>{% else %}<span class="faint">No results yet</span>{% endif %}</td>
+        <td data-label="Attendance">{% if s.attendance is not None %}{{ s.attendance }}%{% else %}<span class="faint">—</span>{% endif %}</td>
+        <td class="actions"><a class="link small" href="{% url 'student_directory' %}?section={{ s.code }}">Pupils</a></td></tr>
+    {% empty %}<tr><td colspan="6" class="empty">No classes in your sections yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% if recent_changes %}
+<div class="card flush">
+  <div class="card-head"><span class="card-title">Recent status changes</span></div>
+  <table class="table stack-sm"><tbody>{% for c in recent_changes %}
+    <tr><td><a class="link" href="{% url 'student_profile' c.student_id %}">{{ c.student.user.display_name }}</a></td>
+      <td data-label="Change">{{ c.get_old_status_display }} → <strong>{{ c.get_new_status_display }}</strong></td>
+      <td data-label="Date">{{ c.effective_date }}</td><td data-label="By" class="faint">{{ c.changed_by.display_name|default:"—" }}</td></tr>
+  {% endfor %}</tbody></table>
+</div>
+{% endif %}
+{% endblock %}

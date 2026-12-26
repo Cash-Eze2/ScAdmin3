@@ -1,0 +1,120 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}{{ student.user.display_name }} · history{% endblock %}
+{% block page_title %}{{ student.user.display_name }}{% endblock %}
+{% block page_subtitle %}{{ student.admission_number|default:"" }}{% if student.current_class %} · {{ student.current_class }}{% endif %} · <span class="badge {% if student.status == 'active' %}green{% elif student.status == 'archived' %}muted{% else %}gold{% endif %}">{{ student.get_status_display }}</span>{% endblock %}
+{% block top_actions %}
+  {% if can_export %}<a href="{% url 'student_transcript' student.pk %}" class="btn btn-light">{% icon 'download' %} Transcript (CSV)</a>{% endif %}
+  {% if can_comment %}<a href="{% url 'term_report_edit' student.pk %}" class="btn btn-light">Term comments</a>{% endif %}
+  {% if can_award %}<a href="{% url 'award_add' student.pk %}" class="btn btn-light">Record award</a>{% endif %}
+  {% if can_lifecycle and actions %}<a href="{% url 'student_lifecycle' student.pk %}" class="btn btn-primary">Change status</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% include "partials/child_switcher.html" %}
+{% if student.has_left %}
+<div class="alert info mb">{% icon 'alert' %} {{ student.get_status_display }}{% if student.left_on %} on {{ student.left_on }}{% endif %}{% if student.final_class %} from {{ student.final_class }}{% endif %}{% if student.destination_school %} · to {{ student.destination_school }}{% endif %}{% if student.leaving_reason %} · {{ student.leaving_reason }}{% endif %}. All records are kept.</div>
+{% endif %}
+
+<form method="get" class="card toolbar mb" aria-label="Filter the history">
+  {% if child %}<input type="hidden" name="child" value="{{ child.pk }}">{% endif %}
+  <select name="session" class="form-select" aria-label="Academic year"><option value="">All years</option>
+    {% for s in options.sessions %}<option value="{{ s }}" {% if filters.session == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+  <select name="term" class="form-select" aria-label="Term"><option value="">All terms</option>
+    {% for k, l in options.terms %}<option value="{{ k }}" {% if filters.term == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  <select name="class" class="form-select" aria-label="Class"><option value="">All classes</option>
+    {% for c in options.classes %}<option value="{{ c.pk }}" {% if filters.class == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+  <select name="subject" class="form-select" aria-label="Subject"><option value="">All subjects</option>
+    {% for s in options.subjects %}<option value="{{ s }}" {% if filters.subject|lower == s|lower %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+  <select name="assessment" class="form-select" aria-label="Assessment"><option value="">All assessments</option>
+    {% for k, l in options.assessments %}<option value="{{ k }}" {% if filters.assessment == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  <label class="check"><input type="checkbox" name="exams" value="1" {% if filters.exams %}checked{% endif %}> Exams only</label>
+  <button class="btn btn-light">Show</button>
+  {% if filtered %}<a class="link small" href="?{% if child %}child={{ child.pk }}{% endif %}">Clear</a>{% endif %}
+</form>
+
+<section class="grid grid-2 mb">
+  <div class="card">
+    <div class="card-head"><span class="card-title">Results over time</span><span class="faint small" style="margin-left:auto">{{ h.trend_kind }} averages</span></div>
+    {% if h.trend_chart %}<div class="chart-wrap">{{ h.trend_chart }}</div>
+      {% if h.mixed_kinds %}<p class="faint small">Different kinds of assessment are shown separately and never averaged together. Choose one under "All assessments" to chart it.</p>{% endif %}
+    {% else %}<div class="empty">{% icon 'chart' %}No results recorded yet.</div>{% endif %}
+  </div>
+  <div class="card">
+    <div class="card-head"><span class="card-title">Attendance</span></div>
+    {% if h.attendance_chart %}<div class="chart-wrap">{{ h.attendance_chart }}</div>{% else %}<div class="empty">{% icon 'check' %}No attendance recorded yet.</div>{% endif %}
+  </div>
+</section>
+
+<div class="card flush mb">
+  <div class="card-head"><span class="card-title">School journey</span>{% if h.first_class %}<span class="faint small" style="margin-left:auto">Joined in {{ h.first_class.name }}</span>{% endif %}</div>
+  <table class="table stack-sm">
+    <thead><tr><th>Academic year</th><th>Class</th><th>Section</th><th>Enrolled</th><th>Outcome</th></tr></thead>
+    <tbody>{% for e in h.enrolments %}
+      <tr><td><strong>{{ e.session }}</strong></td><td data-label="Class">{{ e.class_name.name }}</td>
+        <td data-label="Section">{{ e.class_name.get_section_display|default:"—" }}</td>
+        <td data-label="Enrolled">{{ e.date_enrolled }}</td>
+        <td data-label="Outcome">{{ e.get_status_display }}{% if e.ended_on %} · {{ e.ended_on }}{% endif %}{% if e.outcome_note %} <span class="faint">· {{ e.outcome_note }}</span>{% endif %}</td></tr>
+    {% empty %}<tr><td colspan="5" class="empty">Not enrolled in a class yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+
+{% if h.undated_results %}<div class="alert info mb">{{ h.undated_results }} result{{ h.undated_results|pluralize }} were recorded before ScAdmin kept academic years, so {{ h.undated_results|pluralize:"its,their" }} year shows as "Year not recorded".</div>{% endif %}
+
+{% for r in h.term_rows %}
+<div class="card flush mb">
+  <div class="card-head"><span class="card-title">{{ r.session }} · {{ r.class.name }} · {{ r.term_label }}</span>
+    <span class="badge muted">{{ r.assessment_label }}</span>
+    <span class="badge {{ r.average|pct_class }}" style="margin-left:auto">Average {{ r.average }}%</span>
+    {% if r.change is not None %}<span class="small {% if r.change >= 0 %}up{% else %}down{% endif %}" style="margin-left:8px">{% if r.change >= 0 %}+{% endif %}{{ r.change }} since the previous {{ r.assessment_label|lower }}</span>{% endif %}
+    {% if r.report.position %}<span class="faint small" style="margin-left:8px">Position {{ r.report.position }}{% if r.report.position_out_of %} of {{ r.report.position_out_of }}{% endif %}</span>{% endif %}</div>
+  <table class="table stack-sm">
+    <thead><tr><th>Subject</th><th>Score</th><th>Grade</th><th>Teacher feedback</th></tr></thead>
+    <tbody>{% for g in r.grades %}<tr><td><strong>{{ g.subject.name }}</strong></td><td data-label="Score">{{ g.score|floatformat:1 }}%</td>
+      <td data-label="Grade"><span class="badge {{ g.grade_letter|grade_class }}">{{ g.grade_letter }}</span></td><td data-label="Feedback">{{ g.remarks|default:"—" }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% if r.report.teacher_comment or r.report.head_comment or r.report.conduct %}<div class="card-foot small">
+    {% if r.report.conduct %}<div><strong>Conduct:</strong> {{ r.report.conduct }}</div>{% endif %}
+    {% if r.report.teacher_comment %}<div><strong>Class teacher:</strong> {{ r.report.teacher_comment }}</div>{% endif %}
+    {% if r.report.head_comment %}<div><strong>Headteacher:</strong> {{ r.report.head_comment }}</div>{% endif %}</div>{% endif %}
+</div>
+{% empty %}
+<div class="card mb"><div class="empty">{% icon 'chart' %}{% if filtered %}Nothing matches these filters.{% else %}No results yet.{% endif %}</div></div>
+{% endfor %}
+
+{% if h.subject_rows %}
+<div class="card flush mb">
+  <div class="card-head"><span class="card-title">Subject by subject</span></div>
+  <table class="table stack-sm">
+    <thead><tr><th>Subject</th><th>Trend</th><th>First</th><th>Latest</th><th>Best</th><th>Results</th></tr></thead>
+    <tbody>{% for s in h.subject_rows %}<tr><td><strong>{{ s.name }}</strong><div class="faint small">{{ s.assessment_label }}</div></td>
+      <td data-label="Trend" style="min-width:140px">{{ s.chart }}{% if s.trend %}<span class="small {% if s.trend == 'up' %}up{% elif s.trend == 'down' %}down{% endif %}">{% if s.trend == 'up' %}Improving{% elif s.trend == 'down' %}Declining{% else %}Steady{% endif %}</span>{% endif %}</td>
+      <td data-label="First">{{ s.first|floatformat:1 }}%</td><td data-label="Latest">{{ s.latest|floatformat:1 }}%</td>
+      <td data-label="Best">{{ s.best|floatformat:1 }}%</td><td data-label="Results">{{ s.count }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endif %}
+
+<section class="grid grid-2 mb">
+  <div class="card flush">
+    <div class="card-head"><span class="card-title">Attendance by period</span>{% if h.lesson_attendance is not None %}<span class="faint small" style="margin-left:auto">Lesson attendance {{ h.lesson_attendance }}%</span>{% endif %}</div>
+    <table class="table"><tbody>{% for a in h.attendance %}<tr><td>{{ a.label }}</td><td>{% if a.pct is not None %}{{ a.pct }}%{% else %}—{% endif %}</td>
+      <td class="faint small">{{ a.counts.present }} present · {{ a.counts.late }} late · {{ a.counts.absent }} absent{% if a.counts.excused %} · {{ a.counts.excused }} excused{% endif %}</td></tr>
+      {% empty %}<tr><td class="empty">No registers yet.</td></tr>{% endfor %}</tbody></table>
+  </div>
+  <div class="card flush">
+    <div class="card-head"><span class="card-title">Awards and achievements</span></div>
+    <table class="table"><tbody>{% for a in h.awards %}<tr><td><strong>{{ a.title }}</strong><div class="faint small">{{ a.get_category_display }}{% if a.description %} · {{ a.description }}{% endif %}</div></td><td class="nowrap">{{ a.awarded_on }}</td></tr>
+      {% empty %}<tr><td class="empty">None recorded.</td></tr>{% endfor %}</tbody></table>
+  </div>
+</section>
+
+{% if is_staff and h.status_changes %}
+<div class="card flush">
+  <div class="card-head"><span class="card-title">Status history</span></div>
+  <table class="table stack-sm"><tbody>{% for c in h.status_changes %}
+    <tr><td>{{ c.effective_date }}</td><td>{{ c.get_old_status_display }} → <strong>{{ c.get_new_status_display }}</strong></td>
+      <td class="faint">{{ c.reason }}{% if c.destination_school %} · {{ c.destination_school }}{% endif %}</td><td class="faint small">{{ c.changed_by.display_name|default:"—" }}</td></tr>
+  {% endfor %}</tbody></table>
+</div>
+{% endif %}
+{% endblock %}

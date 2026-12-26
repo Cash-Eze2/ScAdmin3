@@ -8,6 +8,11 @@ It makes two demo schools with the same usernames, to show that schools never se
     Kumasi Ridge School   http://kumasiridge.localhost:8000  (Basic, on trial)
 and a platform owner, "owner", who signs in at http://localhost:8000/platform/sign-in/
 
+School leadership demo accounts (sign in under "School leadership"):
+    proprietor     School owner / Proprietor
+    headmistress   Headteacher, titled Headmistress
+    coordinator    Academic coordinator for JHS
+
 Demo staff get a verified Ghana Card record (no photos) so they can sign in straight away.
 Real staff verify their own card the first time they sign in.
 """
@@ -24,7 +29,7 @@ from core.tenancy import use_school
 from core.models import (
     User, Teacher, Student, Parent, Accountant, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeeStructure, FeePayment, Timetable, AcademicSession, IdentityVerification, Announcement,
-    Assignment, Submission, Message, SchoolSettings,
+    Assignment, Submission, Message, SchoolSettings, Leader, StaffResponsibility,
 )
 
 PASSWORD = 'demo12345'
@@ -87,6 +92,15 @@ class Command(BaseCommand):
 
         admin = self.make_user('demo_admin', 'admin', 'Esi', 'Agyeman', is_staff=True)
         self.verify(admin, 1)
+
+        # School leadership: sign in under "School leadership"
+        for n, (username, position, first, last, title, sections) in enumerate([
+                ('proprietor', 'owner', 'Kwaku', 'Asante', 'Proprietor', []),
+                ('headmistress', 'head', 'Abena', 'Boateng', 'Headmistress', []),
+                ('coordinator', 'coordinator', 'Kwesi', 'Appiah', 'JHS Coordinator', ['jhs'])], 5):
+            u = self.make_user(username, position, first, last)
+            Leader.objects.get_or_create(user=u, defaults={'position': position, 'title': title, 'sections': sections})
+            self.verify(u, n)
 
         acc = self.make_user('bursar', 'accountant', 'Yaa', 'Frimpong')
         Accountant.objects.get_or_create(user=acc, defaults={'employee_id': 'ACC001'})
@@ -208,4 +222,4 @@ class Command(BaseCommand):
                                    body='Please finish entering term 1 grades by Friday.')
 
         self.stdout.write(self.style.SUCCESS(
-            f'Demo data ready. Sign in as demo_admin, bursar, teacher1, teacher5 (KG 2B), parent1 or student1 (password: {PASSWORD}).'))
+            f'Demo data ready. Sign in as demo_admin, proprietor, headmistress, coordinator (JHS), bursar, teacher1, teacher5 (KG 2B), parent1 or student1 (password: {PASSWORD}).'))

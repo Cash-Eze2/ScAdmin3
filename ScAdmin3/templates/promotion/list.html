@@ -1,0 +1,35 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Promotion{% endblock %}
+{% block page_title %}Promotion{% endblock %}
+{% block page_subtitle %}Move pupils into the next academic year. Last year's classes and results stay as they were.{% endblock %}
+{% block content %}
+{% if can_manage %}
+<div class="card form-card mb">
+  <div class="card-head"><span class="card-title">Start a promotion list</span></div>
+  {% if sessions|length < 2 %}
+    <div class="alert warning">Add the next academic year first under <a class="link" href="{% url 'record_list' 'sessions' %}">Academic years</a>.</div>
+  {% else %}
+  <form method="post" action="{% url 'promotion_new' %}" class="toolbar">{% csrf_token %}
+    <label>From <select name="from_session" class="form-select">{% for s in sessions %}<option value="{{ s.pk }}" {% if current and s.pk == current.pk %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select></label>
+    <label>Into <select name="to_session" class="form-select">{% for s in sessions %}<option value="{{ s.pk }}">{{ s.name }}</option>{% endfor %}</select></label>
+    <label>Class <select name="class" class="form-select">{% for c in classes %}<option value="{{ c.pk }}">{{ c.label }}</option>{% endfor %}</select></label>
+    <button class="btn btn-primary">Prepare list</button>
+  </form>
+  <p class="faint small">ScAdmin suggests promote or repeat from the year's term results and your school's pass mark (School &amp; plan settings). You can change every decision before sending the list.</p>
+  {% endif %}
+</div>
+{% endif %}
+<div class="card flush">
+  <table class="table stack-sm">
+    <thead><tr><th>Class</th><th>Years</th><th>Pupils</th><th>State</th><th>Prepared by</th><th></th></tr></thead>
+    <tbody>{% for b in batches %}
+      <tr><td><strong>{{ b.from_class.name }}</strong></td><td data-label="Years">{{ b.from_session.name }} → {{ b.to_session.name }}</td>
+        <td data-label="Pupils">{{ b.n }}</td>
+        <td data-label="State"><span class="badge {% if b.state == 'applied' %}green{% elif b.state == 'submitted' %}gold{% elif b.state == 'returned' %}red{% else %}muted{% endif %}">{{ b.get_state_display }}</span></td>
+        <td data-label="Prepared by" class="faint">{{ b.created_by.display_name|default:"—" }}</td>
+        <td class="actions"><a class="link small" href="{% url 'promotion_detail' b.pk %}">Open</a></td></tr>
+    {% empty %}<tr><td colspan="6" class="empty">No promotion lists yet.</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endblock %}

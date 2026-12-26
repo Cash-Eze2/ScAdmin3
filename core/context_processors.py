@@ -22,6 +22,7 @@ def _nav(user):
             ('Overview', [('Dashboard', r('admin_dashboard'), 'home', ['admin_dashboard'])]),
             ('People', [
                 ('Students', r('record_list', args=['students']), 'users', ['students']),
+                ('Student records', r('student_directory'), 'clip', ['student_directory', 'student_profile']),
                 ('Teachers', r('record_list', args=['teachers']), 'teacher', ['teachers']),
                 ('Parents', r('record_list', args=['parents']), 'family', ['parents']),
                 ('Accountants', r('record_list', args=['accountants']), 'wallet', ['accountants']),
@@ -30,6 +31,7 @@ def _nav(user):
                 ('Classes', r('record_list', args=['classes']), 'grid', ['classes']),
                 ('Subjects', r('record_list', args=['subjects']), 'book', ['subjects']),
                 ('Enrollments', r('record_list', args=['enrollments']), 'clip', ['enrollments']),
+                ('Promotion', r('promotion_list'), 'chart', ['promotion_list', 'promotion_detail', 'promotion_new']),
                 ('Attendance', r('attendance_home'), 'check', ['attendance_home', 'class_register', 'mark_attendance']),
                 ('Grades', r('subjects_overview'), 'chart', ['subjects_overview', 'enter_grades']),
                 ('Timetable', r('timetable_week'), 'calendar', ['timetable', 'timetable_week']),
@@ -44,16 +46,26 @@ def _nav(user):
                 ('School & plan', r('school_settings'), 'cog', ['school_settings']),
                 ('Identity checks', r('identity_queue'), 'shield', ['identity_queue', 'identity_review']),
                 ('Security & audit', r('security_settings'), 'lock', ['security_settings']),
-                ('Sessions', r('record_list', args=['sessions']), 'calendar', ['sessions']),
+                ('Academic years', r('record_list', args=['sessions']), 'calendar', ['sessions']),
+                ('Term dates', r('record_list', args=['terms']), 'calendar', ['terms']),
+                ('Leadership', r('record_list', args=['leaders']), 'users', ['leaders']),
+                ('Staff permissions', r('staff_permissions'), 'lock', ['staff_permissions', 'user_permissions']),
             ]),
         ]
+    if user.role in ('owner', 'head', 'coordinator'):
+        return _leader_nav(user)
     if user.role == 'teacher':
-        return [
+        extra = []
+        if user.can('dashboard.school'):
+            extra = [('Leadership', [('School overview', r('leadership_dashboard'), 'chart', ['leadership_dashboard']),
+                                     ('Promotion', r('promotion_list'), 'chart', ['promotion_list', 'promotion_detail'])])]
+        return extra + [
             ('Today', [('Dashboard', r('teacher_dashboard'), 'home', ['teacher_dashboard'])]),
             ('Teaching', [
                 ('Attendance', r('attendance_home'), 'check', ['attendance_home', 'class_register', 'mark_attendance']),
                 ('My classes', r('subjects_overview'), 'book', ['subjects_overview', 'enter_grades']),
                 ('My students', r('my_students'), 'users', ['my_students']),
+                ('Student records', r('student_directory'), 'clip', ['student_directory', 'student_profile']),
                 ('Assignments', r('assignments'), 'clip', ['assignments', 'assignment_new', 'assignment_detail']),
                 ('Timetable', r('timetable_week'), 'calendar', ['timetable_week']),
             ]),
@@ -80,6 +92,7 @@ def _nav(user):
             ('My children', [
                 ('Home', r('parent_dashboard'), 'home', ['parent_dashboard']),
                 ('Grades', r('my_grades'), 'chart', ['my_grades', 'report_card']),
+                ('Full history', r('my_history'), 'clip', ['my_history']),
                 ('Attendance', r('my_attendance'), 'check', ['my_attendance']),
                 ('Fees', r('my_fees'), 'wallet', ['my_fees', 'receipt']),
                 ('Homework', r('homework'), 'clip', ['homework']),
@@ -95,6 +108,7 @@ def _nav(user):
             ('Timetable', r('timetable_week'), 'calendar', ['timetable_week']),
             ('Homework', r('homework'), 'clip', ['homework', 'submit_assignment']),
             ('Results', r('my_grades'), 'chart', ['my_grades', 'report_card']),
+            ('My history', r('my_history'), 'clip', ['my_history']),
             ('Attendance', r('my_attendance'), 'check', ['my_attendance']),
             ('Fees', r('my_fees'), 'wallet', ['my_fees', 'receipt']),
         ]),
@@ -103,6 +117,29 @@ def _nav(user):
             ('Announcements', r('announcements'), 'megaphone', ['announcements']),
         ]),
     ]
+
+
+def _leader_nav(user):
+    """Owner, headteacher and coordinator: links follow their permissions, not their title."""
+    r = reverse
+    can = user.can
+    groups = [('Overview', [('Dashboard', r('leadership_dashboard'), 'home', ['leadership_dashboard'])])]
+    academics = []
+    if can('students.view_all') or can('students.view_section'):
+        academics.append(('Students', r('student_directory'), 'users', ['student_directory', 'student_profile']))
+    if can('promotion.manage') or can('promotion.approve'):
+        academics.append(('Promotion', r('promotion_list'), 'chart', ['promotion_list', 'promotion_detail', 'promotion_new']))
+    if can('reports.financial'):
+        academics.append(('Reports', r('reports'), 'chart', ['reports']))
+    if academics:
+        groups.append(('Academics', academics))
+    if can('staff.manage') or can('users.permissions'):
+        groups.append(('People', [('Staff permissions', r('staff_permissions'), 'lock', ['staff_permissions', 'user_permissions'])]))
+    groups.append(('Communicate', [
+        ('Messages', r('inbox'), 'mail', ['inbox', 'message_new', 'message_detail']),
+        ('Announcements', r('announcements'), 'megaphone', ['announcements', 'announcement_new']),
+    ]))
+    return groups
 
 
 # Sidebar links that only show when the school's plan includes the feature
@@ -141,6 +178,9 @@ def _bottom_nav(user, groups):
     items = [item for _, links in groups for item in links]
     wanted = {
         'admin': ['Dashboard', 'Students', 'Fees', 'Messages'],
+        'owner': ['Dashboard', 'Students', 'Reports', 'Messages'],
+        'head': ['Dashboard', 'Students', 'Promotion', 'Messages'],
+        'coordinator': ['Dashboard', 'Students', 'Reports', 'Messages'],
         'teacher': ['Dashboard', 'Attendance', 'My classes', 'Messages'],
         'accountant': ['Dashboard', 'Payments', 'Balances report', 'Messages'],
         'parent': ['Home', 'Grades', 'Fees', 'Messages'],

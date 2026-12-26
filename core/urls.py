@@ -1,6 +1,7 @@
 from django.urls import path
 from django.contrib.auth import views as auth_views
 from . import views, auth_views as sign_in, platform_views as platform, school_views, attendance_views
+from . import academic_views as academic
 
 urlpatterns = [
     # ── Sign in / out ──
@@ -91,6 +92,21 @@ urlpatterns = [
     path('report-card/',              views.report_card,       name='report_card'),
     path('report-card/<int:pk>/',     views.report_card,       name='student_report_card'),
     path('receipts/<int:pk>/',        views.receipt,           name='receipt'),
+
+    # ── Leadership, student history, promotion, permissions ──
+    path('leadership/',                      academic.leadership_dashboard, name='leadership_dashboard'),
+    path('students/',                        academic.student_directory,    name='student_directory'),
+    path('students/<int:pk>/',               academic.student_profile,      name='student_profile'),
+    path('students/<int:pk>/status/',        academic.student_lifecycle,    name='student_lifecycle'),
+    path('students/<int:pk>/comments/',      academic.term_report_edit,     name='term_report_edit'),
+    path('students/<int:pk>/awards/new/',    academic.award_add,            name='award_add'),
+    path('students/<int:pk>/transcript.csv', academic.student_transcript,   name='student_transcript'),
+    path('history/',                         academic.my_history,           name='my_history'),
+    path('promotion/',                       academic.promotion_list,       name='promotion_list'),
+    path('promotion/new/',                   academic.promotion_new,        name='promotion_new'),
+    path('promotion/<int:pk>/',              academic.promotion_detail,     name='promotion_detail'),
+    path('staff/permissions/',               academic.staff_permissions,    name='staff_permissions'),
+    path('staff/permissions/<int:pk>/',      academic.user_permissions,     name='user_permissions'),
 
     # ── Communication ──
     path('announcements/',      views.announcements,    name='announcements'),

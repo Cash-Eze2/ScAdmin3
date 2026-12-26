@@ -6,7 +6,8 @@ from django.utils import timezone
 from django.utils.text import slugify
 from .models import (
     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment,
-    FeeStructure, FeePayment, Timetable, AcademicSession,
+    FeeStructure, FeePayment, Timetable, AcademicSession, AcademicTerm, Leader, StaffResponsibility,
+    StudentTermReport, StudentAward,
     SchoolSettings, IdentityVerification, Announcement, Assignment, Submission, Message,
     ghana_card_validator,
 )
@@ -163,7 +164,7 @@ class StudentForm(PersonForm):
             self.fields['admission_number'].help_text = ''
             self.fields['admission_number'].required = True
         else:
-            self.fields['class_name'].queryset = Class.objects.all()
+            self.fields['class_name'].queryset = Class.objects.filter(is_active=True)
             self.fields['class_name'].required = self.require_class
             current = AcademicSession.current()
             self.fields['session'].initial = current.name if current else ''
@@ -180,8 +181,11 @@ class StudentForm(PersonForm):
 
     def clean(self):
         data = super().clean()
-        if not self.instance.pk and data.get('class_name') and not (data.get('session') or '').strip():
+        klass = data.get('class_name')
+        if not self.instance.pk and klass and not (data.get('session') or '').strip():
             self.add_error('session', 'Enter the academic year, e.g. 2026/2027.')
+        elif klass and klass.academic_session_id and (data.get('session') or '').strip() != klass.academic_session.name:
+            self.add_error('session', f'{klass.name} is a class for {klass.academic_session.name}.')
         return data
 
     @transaction.atomic
@@ -223,6 +227,117 @@ class AccountantForm(PersonForm):
         help_texts = {'employee_id': STAFF_ID_HELP}
 
 
+def section_field(label='Sections', help_text=''):
+    from .structure import SECTIONS
+    return forms.MultipleChoiceField(choices=SECTIONS, required=False, label=label,
+                                     widget=forms.CheckboxSelectMultiple, help_text=help_text)
+
+
+class LeaderForm(PersonForm):
+    """School owner, headteacher or coordinator. Their position decides their role and default
+    permissions; the title (Headmaster, Headmistress, Principal...) is only a name."""
+    sections = [('Leadership', ['first_name', 'last_name', 'position', 'title', 'department',
+                                'leader_sections', 'employee_id']),
+                ('Sign-in', LOGIN_FIELDS)]
+    leader_sections = section_field('Sections looked after', 'For coordinators: the sections they oversee.')
+
+    class Meta:
+        model  = Leader
+        fields = ['position', 'title', 'department', 'employee_id']
+        help_texts = {'employee_id': STAFF_ID_HELP}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk:
+            self.fields['leader_sections'].initial = self.instance.sections
+        self._style()
+
+    @property
+    def role(self):
+        return self.cleaned_data.get('position') or 'head'
+
+    def clean(self):
+        data = super().clean()
+        if data.get('position') == 'coordinator' and not data.get('leader_sections') and not data.get('department'):
+            self.add_error('leader_sections', 'Choose the sections this coordinator looks after.')
+        return data
+
+    @transaction.atomic
+    def save(self, commit=True):
+        self.instance.sections = list(self.cleaned_data.get('leader_sections') or [])
+        profile = super().save(commit)
+        if profile.user.role != profile.position:
+            profile.user.role = profile.position
+            profile.user.save(update_fields=['role'])
+        return profile
+
+
+class ResponsibilityForm(StyledFormMixin, forms.ModelForm):
+    sections_field = section_field('Sections', 'For coordinators: the sections this covers.')
+
+    class Meta:
+        model = StaffResponsibility
+        fields = ['kind', 'title']
+        labels = {'kind': 'Responsibility'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+    def save(self, commit=True):
+        self.instance.sections = list(self.cleaned_data.get('sections_field') or [])
+        return super().save(commit)
+
+
+class LifecycleForm(StyledFormMixin, forms.Form):
+    action = forms.ChoiceField()
+    effective_date = forms.DateField(widget=forms.DateInput(attrs={'type': 'date'}), required=False,
+                                     help_text='Leave empty for today.')
+    reason = forms.CharField(max_length=200, required=False)
+    destination_school = forms.CharField(max_length=120, required=False, help_text='For transfers.')
+
+    def __init__(self, *args, actions=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['action'].choices = list(actions)
+        self._style()
+
+    def clean_effective_date(self):
+        day = self.cleaned_data.get('effective_date')
+        if day and day > timezone.localdate():
+            raise forms.ValidationError("The date can't be in the future.")
+        return day
+
+
+class TermReportForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model = StudentTermReport
+        fields = ['session', 'term', 'conduct', 'teacher_comment', 'head_comment', 'position', 'position_out_of']
+        widgets = {'teacher_comment': forms.Textarea(attrs={'rows': 2}), 'head_comment': forms.Textarea(attrs={'rows': 2})}
+
+    def __init__(self, *args, can_head=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not can_head:
+            del self.fields['head_comment']
+        self._style()
+
+
+class AwardForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model = StudentAward
+        fields = ['title', 'category', 'awarded_on', 'session', 'description']
+        widgets = {'awarded_on': forms.DateInput(attrs={'type': 'date'})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+    def clean_awarded_on(self):
+        day = self.cleaned_data.get('awarded_on')
+        if day and day > timezone.localdate():
+            raise forms.ValidationError("The date can't be in the future.")
+        return day
+
+
 class ParentForm(PersonForm):
     role = 'parent'
 
@@ -258,18 +373,8 @@ def simple_form(model_cls, field_list, widget_map=None):
     return _Form
 
 
-# How each level is written in a class name, and how many years it has.
-LEVEL_NAMES = {'creche': 'Creche', 'nursery': 'Nursery', 'kg': 'KG', 'primary': 'Basic', 'jhs': 'JHS'}
-LEVEL_YEARS = {'creche': 1, 'nursery': 2, 'kg': 2, 'primary': 6, 'jhs': 3}
-
-
-def class_name_for(level, year, stream=''):
-    """e.g. ('jhs', 1, 'A') -> 'JHS 1A'; ('creche', 1, '') -> 'Creche'."""
-    label = LEVEL_NAMES.get(level, '')
-    stream = (stream or '').strip().upper()
-    if LEVEL_YEARS.get(level, 1) == 1:
-        return f"{label} {stream}".strip()
-    return f"{label} {year}{stream}"
+# The class structure lives in core/structure.py; these names are kept for existing imports.
+from .structure import LEVEL_NAMES, LEVEL_YEARS, class_name_for  # noqa: E402,F401
 
 
 class ClassForm(StyledFormMixin, forms.ModelForm):
@@ -278,12 +383,14 @@ class ClassForm(StyledFormMixin, forms.ModelForm):
 
     class Meta:
         model  = Class
-        fields = ['level', 'grade_level', 'stream', 'name', 'class_teacher']
+        fields = ['level', 'grade_level', 'stream', 'name', 'academic_session', 'class_teacher',
+                  'room', 'capacity', 'is_active']
         labels = {'grade_level': 'Year', 'name': 'Class name'}
         help_texts = {
             'level': 'JHS classes also take attendance per subject.',
             'grade_level': 'Creche 1 · Nursery 1–2 · KG 1–2 · Basic 1–6 · JHS 1–3',
             'name': 'Leave blank and ScAdmin names it from the level, year and stream, e.g. JHS 1A.',
+            'academic_session': 'Leave empty to use this class every year.',
         }
 
     def __init__(self, *args, **kwargs):
@@ -294,6 +401,8 @@ class ClassForm(StyledFormMixin, forms.ModelForm):
         self.fields['name'].required = False
         self.fields['class_teacher'].queryset = Teacher.objects.select_related('user').order_by('user__last_name')
         self.fields['class_teacher'].help_text = 'Takes the daily morning register.'
+        self.fields['academic_session'].required = False
+        self.fields['academic_session'].empty_label = 'Every year'
         for f in ('level', 'grade_level', 'stream', 'name'):
             self.fields[f].widget.attrs['data-class-part'] = f
         self._style()
@@ -313,9 +422,11 @@ class ClassForm(StyledFormMixin, forms.ModelForm):
                            if years > 1 else f"{dict(Class.LEVELS)[level]} has one year, so use 1.")
             return data
         data['grade_level'] = year
+        data['stream'] = (data.get('stream') or '').strip().upper()
         name = (data.get('name') or '').strip() or class_name_for(level, year, data.get('stream'))
         data['name'] = name
-        if Class.objects.filter(name__iexact=name).exclude(pk=self.instance.pk).exists():
+        same = Class.objects.filter(name__iexact=name, academic_session=data.get('academic_session'))
+        if same.exclude(pk=self.instance.pk).exists():
             self.add_error('name', f'Your school already has a class called {name}. Add a stream, e.g. {name}B.'
                            if not data.get('stream') else f'Your school already has a class called {name}.')
         return data
@@ -411,13 +522,20 @@ class EnrollmentForm(StyledFormMixin, forms.ModelForm):
             'user__last_name', 'user__first_name')
         self.fields['student'].empty_label = 'Choose a pupil'
         self.fields['class_name'].empty_label = 'Choose a class'
+        self.fields['class_name'].queryset = Class.objects.filter(is_active=True).select_related('academic_session')
+        self.fields['class_name'].label_from_instance = lambda c: c.label
         if not self.instance.pk:
             current = AcademicSession.current()
             self.fields['session'].initial = current.name if current else ''
         self._style()
 FeeStructureForm    = simple_form(FeeStructure, ['class_name', 'term', 'amount', 'description'],
                                   {'description': forms.Textarea(attrs={'rows': 2})})
-AcademicSessionForm = simple_form(AcademicSession, ['name', 'current_term', 'is_current'])
+AcademicSessionForm = simple_form(AcademicSession, ['name', 'start_date', 'end_date', 'current_term', 'is_current'],
+                                  {'start_date': forms.DateInput(attrs={'type': 'date'}),
+                                   'end_date': forms.DateInput(attrs={'type': 'date'})})
+AcademicTermForm    = simple_form(AcademicTerm, ['session', 'term', 'start_date', 'end_date'],
+                                  {'start_date': forms.DateInput(attrs={'type': 'date'}),
+                                   'end_date': forms.DateInput(attrs={'type': 'date'})})
 TimetableForm       = simple_form(Timetable, ['class_name', 'subject', 'day', 'start_time', 'end_time'],
                                   {'start_time': forms.TimeInput(attrs={'type': 'time'}),
                                    'end_time':   forms.TimeInput(attrs={'type': 'time'})})
@@ -472,7 +590,9 @@ class SchoolSettingsForm(StyledFormMixin, forms.ModelForm):
         model  = SchoolSettings
         fields = ['school_name', 'school_motto', 'require_2fa_staff', 'require_2fa_parents',
                   'require_id_staff', 'lockout_threshold', 'lockout_minutes',
-                  'session_timeout_minutes', 'payment_instructions']
+                  'session_timeout_minutes', 'payment_instructions',
+                  'promotion_pass_mark', 'promotion_min_attendance', 'require_promotion_approval',
+                  'archive_leavers_after_years', 'retention_review_after_years']
         widgets = {'payment_instructions': forms.Textarea(attrs={'rows': 3})}
 
     def __init__(self, *args, **kwargs):

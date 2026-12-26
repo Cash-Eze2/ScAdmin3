@@ -23,6 +23,9 @@ def redirect_by_role(user):
     return redirect({
         'platform': 'platform_home',
         'admin': 'admin_dashboard',
+        'owner': 'leadership_dashboard',
+        'head': 'leadership_dashboard',
+        'coordinator': 'leadership_dashboard',
         'teacher': 'teacher_dashboard',
         'accountant': 'fees_overview',
         'parent': 'parent_dashboard',
@@ -49,6 +52,10 @@ SIGN_IN_ROLES = {
     'admin':      {'label': 'School Administrator', 'icon': 'shield',
                    'blurb': 'People, classes, fees and settings',
                    'field': 'Username or email', 'example': 'e.g. headteacher'},
+    'leader':     {'label': 'School leadership', 'icon': 'users',
+                   'blurb': 'Owner, headteacher or academic coordinator',
+                   'field': 'Staff ID, username or email', 'example': 'e.g. headmistress',
+                   'roles': ('owner', 'head', 'coordinator')},
     'accountant': {'label': 'Accountant', 'icon': 'wallet',
                    'blurb': 'Fee payments, receipts and balances',
                    'field': 'Staff ID, username or email', 'example': 'e.g. bursar'},
@@ -56,6 +63,12 @@ SIGN_IN_ROLES = {
                    'blurb': "Your child's attendance, results and fees",
                    'field': 'Username or email', 'example': 'e.g. adjoa.owusu'},
 }
+
+
+def role_codes(sign_in_role):
+    """The account roles one sign-in choice covers ('leader' covers owner, head, coordinator)."""
+    info = SIGN_IN_ROLES.get(sign_in_role) or {}
+    return info.get('roles', (sign_in_role,))
 
 
 def find_user(identifier, role=None):
@@ -69,10 +82,11 @@ def find_user(identifier, role=None):
     matches = User.objects.filter(
         Q(username__iexact=identifier) | Q(email__iexact=identifier) |
         Q(student__admission_number__iexact=identifier) | Q(teacher__employee_id__iexact=identifier) |
-        Q(accountant__employee_id__iexact=identifier)
+        Q(accountant__employee_id__iexact=identifier) | Q(leader__employee_id__iexact=identifier)
     ).order_by('pk')
     if role:
-        return matches.filter(role=role).first() or matches.first()
+        roles = role_codes(role)
+        return matches.filter(role__in=roles).first() or matches.first()
     return matches.first()
 
 
@@ -157,7 +171,7 @@ def _sign_in(request, role):
                         messages.error(request, 'That username or password is not right.')
                 else:
                     messages.error(request, 'That username or password is not right.')
-            elif role and authed.role != role:
+            elif role and authed.role not in role_codes(role):
                 # Right password, wrong account type. Nothing is signed in and the account type
                 # they picked is never given to them; they go back and pick their own.
                 sec.audit(request, 'Sign-in with the wrong account type',

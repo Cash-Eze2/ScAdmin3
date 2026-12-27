@@ -9,7 +9,7 @@
   <div class="hero">
     <div class="hero-label">{% icon 'wallet' 'i-sm' %} Balance</div>
     <div class="hero-value">{{ balance|money:currency_symbol }}</div>
-    <div class="hero-of">{{ paid|money:currency_symbol }} paid of {{ total|money:currency_symbol }}</div>
+    <div class="hero-of">{{ paid|money:currency_symbol }} paid of {{ total|money:currency_symbol }}{% if waived %} <span class="faint">(after {{ waived|money:currency_symbol }} {% if waivers|length == 1 %}{{ waivers.0.get_kind_display|lower }}{% else %}in waivers{% endif %})</span>{% endif %}</div>
     <div class="progress"><span style="width:{{ pct }}%"></span></div>
     {% if balance <= 0 and total %}<div class="hero-foot"><span class="badge green">All paid. Thank you.</span></div>{% endif %}
   </div>
@@ -33,7 +33,7 @@
     <table class="table stack-sm">
       <thead><tr><th>Date</th><th class="right">Amount</th><th>Method</th><th></th></tr></thead>
       <tbody>{% for p in payments %}
-        <tr><td><strong>{{ p.date|date:"j M Y" }}</strong></td><td data-label="Amount" class="right nowrap">{{ p.amount_paid|money:currency_symbol }}</td>
+        <tr><td><strong>{{ p.date|date:"j M Y" }}</strong></td><td data-label="Amount" class="right nowrap">{% if p.is_void %}<s class="faint">{{ p.amount_paid|money:currency_symbol }}</s> <span class="badge red">Void</span>{% else %}{{ p.amount_paid|money:currency_symbol }}{% endif %}</td>
           <td data-label="Method">{{ p.get_method_display }}</td><td class="actions"><a class="link small" href="{% url 'receipt' p.pk %}">{{ p.receipt_number }}</a></td></tr>
       {% empty %}<tr><td colspan="4" class="empty">No payments yet.</td></tr>{% endfor %}</tbody>
     </table>

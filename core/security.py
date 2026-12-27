@@ -31,9 +31,11 @@ def client_ip(request):
     return (forwarded.split(',')[0].strip() if forwarded else request.META.get('REMOTE_ADDR')) or None
 
 
-def audit(request, action, detail='', level='info', actor=None):
-    user = actor or (request.user if request and request.user.is_authenticated else None)
-    AuditLog.objects.create(actor=user, action=action, detail=str(detail)[:255], level=level,
+def audit(request, action, detail='', level='info', actor=None, changes=None):
+    """changes: before and after values, e.g. {'amount': (1800, 1500)}. Stored as text."""
+    user = actor or (request.user if request and getattr(request, 'user', None) and request.user.is_authenticated else None)
+    clean = {k: [None if v is None else str(v) for v in pair] for k, pair in (changes or {}).items()}
+    AuditLog.objects.create(actor=user, action=action, detail=str(detail)[:255], level=level, changes=clean,
                             ip_address=client_ip(request) if request else None)
 
 

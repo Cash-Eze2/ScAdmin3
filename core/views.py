@@ -1,5 +1,6 @@
 import csv
 from datetime import timedelta
+from decimal import Decimal
 from functools import wraps
 
 from django.contrib import messages
@@ -25,8 +26,9 @@ from .forms import (
     SchoolSettingsForm, IdentityForm, RejectForm, AnnouncementForm, AssignmentForm,
     SubmissionForm, MessageForm, MessageEditForm, AcademicTermForm, LeaderForm,
 )
+from . import approvals, finance
 from .identity import run_check
-from .permissions import has_any
+from .permissions import has_any, permission_required
 from .security import audit, id_verification_required, two_factor_required
 # Re-exported so existing imports (and urls.py) keep working
 from .auth_views import redirect_by_role, user_login, user_logout  # noqa: F401
@@ -94,15 +96,12 @@ def this_year_grades():
 
 
 def fee_summary(student):
-    """(total owed, total paid, balance) for the student's current class."""
-    enrollment = latest_enrollment(student)
-    if not enrollment:
+    """(fees after approved waivers, paid, balance) for the student's current class and year.
+    Voided receipts don't count. See core/finance.py."""
+    if not student:
         return 0, 0, 0
-    total = FeeStructure.objects.filter(class_name=enrollment.class_name).aggregate(t=Sum('amount'))['t'] or 0
-    paid = FeePayment.objects.filter(
-        student=student, fee_structure__class_name=enrollment.class_name
-    ).aggregate(t=Sum('amount_paid'))['t'] or 0
-    return total, paid, total - paid
+    f = finance.student_fees(student)
+    return f['net'], f['paid'], f['balance']
 
 
 ATTENDED = ('present', 'late')
@@ -215,16 +214,9 @@ def dashboard_announcements(user, n=3):
 #   DASHBOARDS
 # ══════════════════════════════════════════════════════════
 def fee_totals():
-    session = current_session_name()
-    enrolled = Enrollment.objects.filter(session=session) if session else Enrollment.objects.all()
-    counts = dict(enrolled.values('class_name').annotate(n=Count('id')).values_list('class_name', 'n'))
-    expected = sum(fs.amount * counts.get(fs.class_name_id, 0) for fs in FeeStructure.objects.all())
-    collected = FeePayment.objects.aggregate(t=Sum('amount_paid'))['t'] or 0
-    owing = [s for s in Student.objects.all() if fee_summary(s)[2] > 0]
-    return {
-        'expected': expected, 'collected': collected, 'outstanding': max(expected - collected, 0),
-        'pct': round(collected / expected * 100) if expected else 0, 'owing_count': len(owing),
-    }
+    """This academic year's fees: expected (after waivers), collected, outstanding, by term.
+    Only this year's valid payments count, so the percentage no longer drifts over the years."""
+    return finance.year_totals()
 
 
 def week_attendance(students=None):
@@ -268,6 +260,9 @@ def admin_dashboard(request):
         attention.append(('alert', f"{chronic} student(s) absent 3+ days in the last 2 weeks", 'reports', None))
     if fees['owing_count']:
         attention.append(('wallet', f"{fees['owing_count']} student(s) with unpaid fee balances", 'reports', 'owing'))
+    waiting = approvals.pending_for(request.user).count()
+    if waiting:
+        attention.append(('shield', f"{waiting} financial request{'s' if waiting != 1 else ''} to approve", 'approvals', None))
     if unverified_staff:
         attention.append(('user', f"{unverified_staff} staff member(s) not yet verified", 'identity_queue', None))
     if locked:
@@ -402,18 +397,15 @@ def parent_dashboard(request):
     return render(request, 'parent_dashboard.html', ctx)
 
 
-@role_required('admin', 'accountant')
+@permission_required('fees.manage', 'fees.view')
 def fees_overview(request):
-    by_class = []
-    session = current_session_name()
-    for klass in Class.objects.order_by('grade_level', 'name'):
-        n = Enrollment.objects.filter(class_name=klass, **({'session': session} if session else {})).count()
-        expected = (FeeStructure.objects.filter(class_name=klass).aggregate(t=Sum('amount'))['t'] or 0) * n
-        collected = FeePayment.objects.filter(fee_structure__class_name=klass).aggregate(t=Sum('amount_paid'))['t'] or 0
-        if expected:
-            by_class.append({'label': klass.name, 'pct': round(collected / expected * 100)})
+    fees = fee_totals()
+    from .models import ApprovalRequest
     return render(request, 'fees_overview.html', {
-        'fees': fee_totals(), 'by_class': by_class,
+        'fees': fees, 'by_class': fees['by_class'], 'expenses': finance.expense_summary(),
+        'can_record': has_any(request.user, 'fees.manage'),
+        'my_waiting': ApprovalRequest.objects.filter(state=ApprovalRequest.PENDING, requested_by=request.user).count(),
+        'to_approve': approvals.pending_for(request.user).count(),
         'payments': FeePayment.objects.select_related('student__user', 'fee_structure__class_name', 'recorded_by')
                                       .order_by('-date', '-id')[:12],
         'announcements': dashboard_announcements(request.user, 2),
@@ -505,7 +497,8 @@ RECORDS = {
     'payments': {
         'model': FeePayment, 'form': FeePaymentForm, 'title': 'Fee payments', 'singular': 'payment',
         'columns': [('Receipt', 'receipt_number'), ('Student', 'student.user.display_name'),
-                    ('Fee', 'fee_structure'), ('Amount paid', 'amount_paid'), ('Method', 'method'), ('Date', 'date')],
+                    ('Fee', 'fee_structure'), ('Amount paid', 'amount_paid'), ('Method', 'method'), ('Date', 'date'),
+                    ('Status', 'status_label')],
         'search': ['receipt_number', 'reference', 'student__user__first_name', 'student__user__last_name'],
         'order': ['-date', '-id'], 'receipt': True, 'money': ['Amount paid'],
         'perms': ('fees.manage',), 'class_filter': 'fee_structure__class_name',
@@ -620,17 +613,30 @@ def record_form(request, kind, pk=None):
         mode = 'existing' if (request.POST.get('mode') or request.GET.get('mode')) == 'existing' else 'new'
         if mode == 'new':
             form_cls = AdmissionForm
+    if kind == 'payments' and instance is not None:
+        # A receipt's amount, pupil and fee never change; only how it was paid can be fixed.
+        if instance.is_void:
+            messages.error(request, 'This receipt is void, so it can\'t be changed.')
+            return redirect('receipt', pk=instance.pk)
+        from .forms import FeePaymentEditForm
+        form_cls = FeePaymentEditForm
+    before = ({f: getattr(instance, f) for f in form_cls._meta.fields}
+              if instance is not None and kind in FINANCE_KINDS else {})
     form = form_cls(request.POST or None, request.FILES or None, instance=instance)
     if kind == 'payments' and not pk and request.GET.get('student'):
         form.initial['student'] = request.GET['student']
     if kind == 'enrollments' and mode == 'existing' and request.GET.get('student'):
         form.initial['student'] = request.GET['student']
     if request.method == 'POST' and form.is_valid():
+        if kind == 'fee-structures':
+            return save_fee_structure(request, form, instance)
         if kind == 'payments' and not pk:
             form.instance.recorded_by = request.user
         obj = form.save()
         label = 'Admitted student' if mode == 'new' else f"{'Edited' if pk else 'Added'} {cfg['singular']}"
-        audit(request, label, str(obj))
+        changes = {f: (old, getattr(obj, f)) for f, old in before.items()
+                   if f not in ('password',) and str(old) != str(getattr(obj, f, old))}
+        audit(request, label, str(obj), changes=changes if kind in FINANCE_KINDS else None)
         messages.success(request, saved_message(kind, obj, form, pk))
         if cfg.get('receipt') and not pk:
             return redirect('receipt', pk=obj.pk)
@@ -647,17 +653,72 @@ def record_form(request, kind, pk=None):
         ids = [('Student ID', instance.student_id), ('Admission No.', instance.admission_number)]
     elif pk and kind in ('teachers', 'accountants', 'leaders'):
         ids = [('Staff ID', instance.employee_id)]
+    intro = None
+    if kind == 'fee-structures' and approvals.needs_approval(request.user):
+        intro = "Fee amounts are approved by the proprietor. Saving sends this to them; the fee changes once they approve it."
+    elif kind == 'payments' and pk:
+        intro = ("Only how the money was paid can be changed here. If the amount, pupil or fee is wrong, "
+                 "use Void or correct on the receipt, so the original stays on record.")
     return render(request, 'record_form.html', {
-        'form': form, 'title': title, 'kind': kind, 'mode': mode, 'ids': ids,
+        'form': form, 'title': title, 'kind': kind, 'mode': mode, 'ids': ids, 'intro': intro,
         'subtitle': cfg['title'], 'cancel_url': f"/manage/{kind}/",
         'add_another': not pk and kind in ('students', 'enrollments', 'teachers', 'classes', 'subjects'),
     })
+
+
+FINANCE_KINDS = ('payments', 'fee-structures')
+
+
+def fee_payload(form, instance, action):
+    d = form.cleaned_data if form is not None else {}
+    old = ({'class_id': instance.class_name_id, 'term': instance.term, 'amount': str(instance.amount),
+            'description': instance.description} if instance is not None else {})
+    if action == 'delete':
+        return {'action': 'delete', 'fee_id': instance.pk, 'old': old, **old}
+    return {'action': action, 'fee_id': instance.pk if instance else None, 'old': old,
+            'class_id': d['class_name'].pk, 'class': d['class_name'].name, 'term': d['term'],
+            'amount': str(d['amount']), 'description': d.get('description', '')}
+
+
+def save_fee_structure(request, form, instance):
+    """Fee amounts are set by the proprietor: changes by others wait for approval."""
+    action = 'update' if instance is not None else 'create'
+    if instance is not None:
+        instance = FeeStructure.objects.get(pk=instance.pk)     # as saved, not as the form changed it
+    payload = fee_payload(form, instance, action)
+    from .models import ApprovalRequest, Grade
+    term = dict(Grade.TERMS).get(payload['term'], payload['term'])
+    if action == 'create':
+        summary = f"New fee: {payload['class']} · {term} · {Decimal(payload['amount']):,.2f}"
+    else:
+        summary = (f"{instance.class_name} · {instance.get_term_display()}: "
+                   f"{instance.amount:,.2f} → {Decimal(payload['amount']):,.2f}")
+    try:
+        req = approvals.submit(request, ApprovalRequest.FEE_CHANGE, summary, payload=payload,
+                               reason=request.POST.get('change_reason', ''), amount=Decimal(payload['amount']))
+    except approvals.ApprovalError as e:
+        messages.error(request, str(e))
+        return redirect('record_list', kind='fee-structures')
+    messages.success(request, 'Fee saved.' if req.auto_applied else 'Sent to the proprietor for approval. '
+                     'The fee changes once it is approved.')
+    return redirect('record_list', kind='fee-structures')
 
 
 @login_required
 def record_delete(request, kind, pk):
     cfg = get_record_config(request, kind)
     obj = get_object_or_404(cfg['model'], pk=pk)
+    if kind == 'payments':
+        return redirect('payment_void', pk=obj.pk)          # receipts are voided, never deleted
+    if kind == 'fee-structures' and request.method == 'POST':
+        if obj.feepayment_set.exists():
+            messages.error(request, 'Payments have been recorded against this fee, so it is kept.')
+            return redirect('record_list', kind=kind)
+        from .models import ApprovalRequest
+        req = approvals.submit(request, ApprovalRequest.FEE_CHANGE, f"Remove fee: {obj}",
+                               payload=fee_payload(None, obj, 'delete'), amount=obj.amount)
+        messages.success(request, 'Fee removed.' if req.auto_applied else 'Sent to the proprietor for approval.')
+        return redirect('record_list', kind=kind)
     if cfg.get('archive_not_delete'):
         # A pupil's academic history is never destroyed: "Delete" archives the record.
         if request.method == 'POST':
@@ -1151,12 +1212,15 @@ def my_attendance(request):
 @role_required('student', 'parent')
 def my_fees(request):
     student = student_for_request(request)
-    total, paid, balance = fee_summary(student)
+    fees = finance.student_fees(student)
+    total, paid, balance = fees['net'], fees['paid'], fees['balance']
     klass = student.current_class
     structures = FeeStructure.objects.filter(class_name=klass) if klass else []
     payments = FeePayment.objects.filter(student=student).select_related('fee_structure').order_by('-date')
     return render(request, 'my_fees.html', {
         'total': total, 'paid': paid, 'balance': balance, 'student': student,
+        'gross': fees['gross'], 'waived': fees['waived'],
+        'waivers': student.fee_waivers.filter(status='approved').select_related('fee_structure__class_name'),
         'pct': round(paid / total * 100) if total else 0,
         'structures': structures, 'payments': payments, **child_context(request, student),
     })
@@ -1174,7 +1238,12 @@ def receipt(request, pk):
     if user.role == 'teacher':
         raise PermissionDenied
     total, paid, balance = fee_summary(payment.student)
-    return render(request, 'receipt.html', {'payment': payment, 'balance': balance})
+    return render(request, 'receipt.html', {
+        'payment': payment, 'balance': balance,
+        'correction': payment.corrections.first(),
+        'can_void': not payment.is_void and has_any(user, 'fees.manage'),
+        'void_waiting': payment.approval_requests.filter(state='pending').first(),
+    })
 
 
 @role_required('student', 'parent', 'admin')
@@ -1716,6 +1785,10 @@ def unlock_user(request, pk):
 @require_POST
 def reset_two_factor(request, pk):
     user = get_object_or_404(User, pk=pk)
+    from .permissions import is_owner
+    if is_owner(user) and not is_owner(request.user):
+        messages.error(request, "Only the proprietor can reset a proprietor's 2-step sign-in.")
+        return redirect(request.POST.get('next') or 'security_settings')
     user.two_factor_enabled, user.totp_secret = False, ''
     user.save(update_fields=['two_factor_enabled', 'totp_secret'])
     user.backup_codes.all().delete()
@@ -1735,11 +1808,11 @@ def reports(request):
     show_attendance = request.user.can('reports.academic')      # accountants work with fees only
     rows = []
     for student in Student.objects.select_related('user').order_by('user__last_name'):
-        total, paid, balance = fee_summary(student)
+        f = finance.student_fees(student)
         rows.append({
             'student': student, 'class': student.current_class or '—',
             'attendance': attendance_pct(student) if show_attendance else None,
-            'total': total, 'paid': paid, 'balance': balance,
+            'total': f['net'], 'waived': f['waived'], 'paid': f['paid'], 'balance': f['balance'],
         })
     flt = request.GET.get('filter', '')
     if flt == 'owing':
@@ -1749,11 +1822,11 @@ def reports(request):
         response['Content-Disposition'] = 'attachment; filename="balances.csv"'
         w = csv.writer(response)
         w.writerow(['Student', 'Admission No.', 'Class'] + (['Attendance %'] if show_attendance else [])
-                   + ['Fees', 'Paid', 'Balance'])
+                   + ['Fees', 'Waived', 'Paid', 'Balance'])
         for r in rows:
             att = [r['attendance'] if r['attendance'] is not None else ''] if show_attendance else []
             w.writerow([r['student'].user.display_name, r['student'].admission_number, r['class']] + att
-                       + [r['total'], r['paid'], r['balance']])
+                       + [r['total'], r['waived'], r['paid'], r['balance']])
         return response
     return render(request, 'reports.html', {'rows': rows, 'filter': flt, 'show_attendance': show_attendance})
 

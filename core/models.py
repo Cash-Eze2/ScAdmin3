@@ -9,7 +9,7 @@ from django.core.validators import MinValueValidator, MaxValueValidator, RegexVa
 from django.utils import timezone
 
 from .structure import SECTIONS as CLASS_SECTIONS
-from .tenancy import TenantModel, TenantUserManager, current_school
+from .tenancy import TenantModel, TenantQuerySet, TenantUserManager, current_school
 
 
 # ── Currencies ───────────────────────────────────────────
@@ -913,7 +913,16 @@ class FeeStructure(TenantModel):
 
 
 # ── Fee Payment ───────────────────────────────────────────
+class FeePaymentQuerySet(TenantQuerySet):
+    def valid(self):
+        """Payments that count: not voided."""
+        return self.filter(voided_at__isnull=True)
+
+
 class FeePayment(TenantModel):
+    """A receipt. Receipts are never deleted or re-priced: a mistake is put right by voiding
+    the receipt (with a reason) and, for a wrong amount, issuing a corrected receipt that
+    points back to it. See core/approvals.py."""
     METHODS = (
         ('cash',   'Cash'),
         ('momo',   'Mobile Money'),
@@ -921,7 +930,7 @@ class FeePayment(TenantModel):
         ('cheque', 'Cheque'),
     )
     student        = models.ForeignKey(Student, on_delete=models.CASCADE)
-    fee_structure  = models.ForeignKey(FeeStructure, on_delete=models.CASCADE)
+    fee_structure  = models.ForeignKey(FeeStructure, on_delete=models.PROTECT)
     amount_paid    = models.DecimalField(max_digits=10, decimal_places=2)
     method         = models.CharField(max_length=10, choices=METHODS, default='cash')
     reference      = models.CharField(max_length=60, blank=True, help_text="MoMo / bank transaction ID")
@@ -929,14 +938,46 @@ class FeePayment(TenantModel):
                                        related_name='payments_recorded')
     date           = models.DateField(auto_now_add=True)
     receipt_number = models.CharField(max_length=30, unique=True, blank=True)
+    # The academic year the payment is for, so this year's totals never add up older years.
+    # Empty only for old payments whose year couldn't be worked out (see migration 0015).
+    session        = models.CharField('Academic year', max_length=20, blank=True)
+    # Voiding keeps the receipt, marked void, and takes it out of every total.
+    voided_at      = models.DateTimeField(blank=True, null=True)
+    voided_by      = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    void_reason    = models.CharField(max_length=200, blank=True)
+    corrects       = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True,
+                                       related_name='corrections', help_text='The voided receipt this one replaces')
+
+    objects = models.Manager.from_queryset(FeePaymentQuerySet)()
+
+    @property
+    def is_void(self):
+        return self.voided_at is not None
+
+    @property
+    def status_label(self):
+        return 'Void' if self.is_void else ('Correction' if self.corrects_id else 'Valid')
 
     def save(self, *args, **kwargs):
         if not self.receipt_number:
             self.receipt_number = f"RCP-{timezone.now():%Y%m%d}-{uuid.uuid4().hex[:6].upper()}"
+        if not self.session and self.student_id and self.fee_structure_id:
+            self.session = payment_session(self.student_id, self.fee_structure.class_name_id)
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.student} | Receipt #{self.receipt_number}"
+        return f"{self.student} | Receipt #{self.receipt_number}{' (void)' if self.is_void else ''}"
+
+
+def payment_session(student_id, class_id):
+    """The academic year a payment for this pupil and class belongs to: their enrolment in that
+    class in the current year if there is one, else their latest enrolment in it."""
+    enrolled = Enrollment.objects.filter(student_id=student_id, class_name_id=class_id)
+    current = AcademicSession.current()
+    if current and enrolled.filter(session=current.name).exists():
+        return current.name
+    latest = enrolled.order_by('-session').values_list('session', flat=True).first()
+    return latest or (current.name if current else '')
 
 
 # ── Timetable ─────────────────────────────────────────────
@@ -1071,6 +1112,15 @@ class SchoolSettings(TenantModel):
     require_promotion_approval = models.BooleanField(
         default=True, verbose_name='Promotion lists need approval',
         help_text='Someone with the "Approve promotion lists" permission, other than the person who prepared the list, must approve it.')
+    # Financial controls (changed only by the proprietor, on the Approvals page)
+    require_finance_approval = models.BooleanField(
+        default=True, verbose_name='Financial changes need the proprietor\'s approval',
+        help_text='Fee waivers, fee-structure changes, voided receipts, salary scales and large expenses '
+                  'wait for someone with the "Approve" permission. Applies only once the school has a proprietor.')
+    expense_approval_threshold = models.DecimalField(
+        max_digits=10, decimal_places=2, default=1000, validators=[MinValueValidator(0)],
+        verbose_name='Expenses above this amount need approval',
+        help_text='Smaller expenses are recorded straight away and still appear in the audit trail. 0 means every expense.')
     # Data retention (records are archived, never deleted automatically)
     archive_leavers_after_years = models.PositiveIntegerField(
         blank=True, null=True, validators=[MaxValueValidator(100)], verbose_name='Archive leavers after (years)',
@@ -1133,9 +1183,17 @@ class AuditLog(TenantModel):
     level      = models.CharField(max_length=10, choices=LEVELS, default='info')
     ip_address = models.GenericIPAddressField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Before and after values for a change, e.g. {"amount": ["1800.00", "1500.00"]}
+    changes    = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ['-created_at']
+
+    def save(self, *args, **kwargs):
+        # The audit trail is add-only: an entry can't be rewritten once saved.
+        if self.pk and not self._state.adding:
+            raise ValidationError('Audit entries cannot be changed.')
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.created_at:%Y-%m-%d %H:%M} {self.actor or 'Unknown'}: {self.action}"
@@ -1479,3 +1537,158 @@ def _delete_replaced_files(sender, instance, **kwargs):
         new = getattr(instance, name)
         if old[name] and old[name] != (new.name if new else ''):
             _remove_file_later(getattr(instance, name).storage, old[name])
+
+
+# ══════════════════════════════════════════════════════════
+#   FINANCIAL CONTROLS AND APPROVALS (see core/approvals.py)
+# ══════════════════════════════════════════════════════════
+class ApprovalRequest(TenantModel):
+    """A financial change waiting for the proprietor. The person who asks can never approve
+    their own request. Requests are kept after they are decided."""
+    WAIVER, FEE_CHANGE, EXPENSE, SALARY, VOID, CORRECTION = (
+        'waiver', 'fee_change', 'expense', 'salary_scale', 'payment_void', 'payment_correction')
+    KINDS = (
+        (WAIVER,     'Fee waiver or scholarship'),
+        (FEE_CHANGE, 'Fee-structure change'),
+        (EXPENSE,    'Expense'),
+        (SALARY,     'Salary-scale change'),
+        (VOID,       'Void a receipt'),
+        (CORRECTION, 'Correct a receipt amount'),
+    )
+    PENDING, APPROVED, REJECTED, CANCELLED = 'pending', 'approved', 'rejected', 'cancelled'
+    STATES = ((PENDING, 'Waiting for approval'), (APPROVED, 'Approved'), (REJECTED, 'Rejected'),
+              (CANCELLED, 'Withdrawn'))
+    kind         = models.CharField(max_length=20, choices=KINDS)
+    state        = models.CharField(max_length=10, choices=STATES, default=PENDING)
+    summary      = models.CharField(max_length=200)
+    reason       = models.CharField(max_length=300, blank=True)
+    amount       = models.DecimalField(max_digits=12, decimal_places=2, blank=True, null=True)
+    payload      = models.JSONField(default=dict, blank=True)
+    student      = models.ForeignKey(Student, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    payment      = models.ForeignKey(FeePayment, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='approval_requests')
+    requested_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    requested_at = models.DateTimeField(auto_now_add=True)
+    decided_by   = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    decided_at   = models.DateTimeField(blank=True, null=True)
+    decision_note = models.CharField(max_length=300, blank=True)
+    # True when it was applied straight away (no approver needed, or the approver asked)
+    auto_applied = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-requested_at', '-pk']
+
+    @property
+    def is_pending(self):
+        return self.state == self.PENDING
+
+    def __str__(self):
+        return f"{self.get_kind_display()} · {self.summary}"
+
+
+class FeeWaiver(TenantModel):
+    """A reduction to what a pupil owes for one academic year: a waiver, scholarship or discount.
+    It counts only once approved. Ending it keeps the row."""
+    KINDS = (('waiver', 'Fee waiver'), ('scholarship', 'Scholarship'), ('discount', 'Discount'),
+             ('staff_child', 'Staff child discount'), ('sibling', 'Sibling discount'))
+    PENDING, APPROVED, REJECTED, REVOKED = 'pending', 'approved', 'rejected', 'revoked'
+    STATES = ((PENDING, 'Waiting for approval'), (APPROVED, 'Approved'), (REJECTED, 'Rejected'),
+              (REVOKED, 'Ended'))
+    student       = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='fee_waivers')
+    session       = models.CharField('Academic year', max_length=20)
+    fee_structure = models.ForeignKey(FeeStructure, on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name='waivers', help_text='Leave empty for every term this year')
+    kind          = models.CharField(max_length=20, choices=KINDS, default='waiver')
+    percent       = models.DecimalField(max_digits=5, decimal_places=2, blank=True, null=True,
+                                        validators=[MinValueValidator(0), MaxValueValidator(100)])
+    amount        = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True,
+                                        validators=[MinValueValidator(0)])
+    reason        = models.CharField(max_length=300)
+    status        = models.CharField(max_length=10, choices=STATES, default=PENDING)
+    request       = models.OneToOneField(ApprovalRequest, on_delete=models.SET_NULL, null=True, blank=True,
+                                         related_name='waiver')
+    created_by    = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    created_at    = models.DateTimeField(auto_now_add=True)
+    approved_by   = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    approved_at   = models.DateTimeField(blank=True, null=True)
+    ended_by      = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    ended_at      = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+
+    def clean(self):
+        if (self.percent is None) == (self.amount is None):
+            raise ValidationError('Give either a percentage or an amount.')
+        if self.amount is not None and not self.fee_structure_id:
+            raise ValidationError('A fixed amount must be for one term\'s fee. Use a percentage for the whole year.')
+
+    def applies_to(self, fs):
+        return self.fee_structure_id is None or self.fee_structure_id == fs.pk
+
+    def value_for(self, fs):
+        """How much this waiver takes off one term's fee."""
+        from decimal import Decimal
+        if not self.applies_to(fs):
+            return Decimal('0')
+        if self.percent is not None:
+            return (fs.amount * self.percent / Decimal('100')).quantize(Decimal('0.01'))
+        return min(self.amount, fs.amount)
+
+    @property
+    def describe(self):
+        size = f"{self.percent.normalize():f}%" if self.percent is not None else f"{self.amount:,.2f}"
+        scope = (f"{self.fee_structure.class_name} · {self.fee_structure.get_term_display()}"
+                 if self.fee_structure_id else f"all terms {self.session}")
+        return f"{self.get_kind_display()} {size} · {scope}"
+
+    def __str__(self):
+        return f"{self.student} · {self.describe}"
+
+
+class Expense(TenantModel):
+    """Money the school spends. Above the school's threshold it waits for the proprietor."""
+    CATEGORIES = (
+        ('utilities', 'Utilities (light, water, internet)'), ('repairs', 'Repairs and maintenance'),
+        ('supplies', 'Teaching and office supplies'), ('feeding', 'Feeding'), ('transport', 'Transport and fuel'),
+        ('salaries', 'Salaries and allowances'), ('events', 'Events and PTA'), ('other', 'Other'),
+    )
+    PENDING, APPROVED, REJECTED = 'pending', 'approved', 'rejected'
+    STATES = ((PENDING, 'Waiting for approval'), (APPROVED, 'Approved'), (REJECTED, 'Rejected'))
+    date         = models.DateField(default=timezone.localdate)
+    category     = models.CharField(max_length=20, choices=CATEGORIES, default='other')
+    payee        = models.CharField(max_length=120)
+    amount       = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0.01)])
+    description  = models.CharField(max_length=300)
+    status       = models.CharField(max_length=10, choices=STATES, default=PENDING)
+    request      = models.OneToOneField(ApprovalRequest, on_delete=models.SET_NULL, null=True, blank=True,
+                                        related_name='expense')
+    requested_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    created_at   = models.DateTimeField(auto_now_add=True)
+    approved_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    approved_at  = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        ordering = ['-date', '-pk']
+
+    def __str__(self):
+        return f"{self.date} · {self.payee} · {self.amount:,.2f}"
+
+
+class SalaryScale(TenantModel):
+    """A salary grade, e.g. 'Teacher grade 2 · GH₵ 2,400 a month'. New scales and changes to
+    the amount wait for the proprietor. Assigning staff to scales comes later."""
+    name           = models.CharField(max_length=80)
+    monthly_amount = models.DecimalField(max_digits=10, decimal_places=2, validators=[MinValueValidator(0)])
+    description    = models.CharField(max_length=200, blank=True)
+    is_active      = models.BooleanField(default=True)
+    updated_at     = models.DateTimeField(auto_now=True)
+    approved_by    = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        ordering = ['name']
+        constraints = [models.UniqueConstraint(fields=['school', 'name'], name='unique_salary_scale_per_school',
+                                               violation_error_message='Your school already has a scale with this name.')]
+
+    def __str__(self):
+        return f"{self.name} · {self.monthly_amount:,.2f}/month"

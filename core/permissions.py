@@ -29,6 +29,7 @@ PERMISSIONS = (
     ('users.permissions',      'Assign responsibilities and permissions',            'School'),
     ('leadership.appoint',     'Appoint or remove school leadership',                'School'),
     ('dashboard.school',       'See school-wide dashboards',                         'School'),
+    ('audit.view',             'See the audit trail (read-only)',                    'School'),
 
     ('academics.manage',       'Manage classes, subjects, academic years and terms', 'Academics'),
     ('students.manage',        'Admit students and manage enrolments',               'Academics'),
@@ -48,6 +49,10 @@ PERMISSIONS = (
     ('fees.manage',            'Record fees and payments',                           'Finance'),
     ('fees.view',              'See fee information',                                'Finance'),
     ('reports.financial',      'See financial reports',                              'Finance'),
+    ('waivers.request',        'Propose fee waivers and scholarships',               'Finance'),
+    ('expenses.request',       'Request expenses',                                   'Finance'),
+    ('salary.manage',          'Propose salary-scale changes',                       'Finance'),
+    ('finance.approve',        'Approve waivers, fee changes, expenses, salary scales and voided receipts', 'Finance'),
 )
 CODES = frozenset(code for code, _, _ in PERMISSIONS)
 LABELS = {code: label for code, label, _ in PERMISSIONS}
@@ -60,15 +65,25 @@ def grouped():
     return list(groups.items())
 
 
+# Only the proprietor holds these once the school has one (see OWNER_ONLY below).
+# Separation of duties: the people who run the school day to day and collect fees can't
+# approve their own financial changes or change who leads the school.
+OWNER_ONLY = frozenset({'leadership.appoint', 'finance.approve'})
+# Only someone holding 'leadership.appoint' can give or take these from another person.
+SENSITIVE = ('leadership.appoint', 'users.permissions', 'school.settings', 'finance.approve')
+
 # What each role, or each extra responsibility, includes by default.
 PRESETS = {
-    # Runs the school day to day. Everything inside the school.
-    'admin': CODES,
+    # Runs the school day to day: everything inside the school except the owner-only
+    # permissions. Until the school has a proprietor, the administrator also holds those,
+    # so a school without an owner is never stuck (see _compute).
+    'admin': CODES - OWNER_ONLY,
     # Oversees the school account: operational and financial information, leadership.
     'owner': frozenset({
         'dashboard.school', 'staff.manage', 'users.permissions', 'leadership.appoint',
         'students.view_all', 'records.view_archived', 'records.export',
         'promotion.approve', 'reports.academic', 'reports.financial', 'fees.view',
+        'audit.view', 'finance.approve',
     }),
     # Headmaster / Headmistress / Principal: the academic leader. The same permissions
     # whatever the title. No school settings, subscriptions or fee changes.
@@ -79,7 +94,8 @@ PRESETS = {
     # Academic coordinator / Head of department: their sections only.
     'coordinator': frozenset({'dashboard.school', 'reports.academic', 'students.view_section', 'students.comment'}),
     'teacher': frozenset({'students.view_assigned', 'students.comment'}),
-    'accountant': frozenset({'fees.manage', 'fees.view', 'reports.financial'}),
+    'accountant': frozenset({'fees.manage', 'fees.view', 'reports.financial', 'waivers.request',
+                             'expenses.request', 'salary.manage'}),
     'parent': frozenset(),
     'student': frozenset(),
     'platform': frozenset(),
@@ -100,6 +116,8 @@ def _compute(user):
         return frozenset()
     perms = set(PRESETS.get(user.role, ()))
     from .models import PermissionGrant, StaffResponsibility
+    if user.role == 'admin' and not school_has_owner(user.school_id):
+        perms |= OWNER_ONLY
     for kind in StaffResponsibility.objects.filter(user=user, is_active=True).values_list('kind', flat=True):
         perms |= RESPONSIBILITY_PRESETS.get(kind, frozenset())
     for code, allow in PermissionGrant.objects.filter(user=user).values_list('code', 'allow'):
@@ -110,6 +128,27 @@ def _compute(user):
         else:
             perms.discard(code)
     return frozenset(perms)
+
+
+def owners(school_id=None):
+    """Active proprietors: users with the owner role, or an active owner responsibility."""
+    from django.db.models import Q
+    from .models import User
+    qs = User.objects.filter(is_active=True).filter(
+        Q(role='owner') | Q(responsibilities__kind='owner', responsibilities__is_active=True))
+    if school_id is not None:
+        qs = qs.filter(school_id=school_id)
+    return qs.distinct()
+
+
+def school_has_owner(school_id=None):
+    return owners(school_id).exists()
+
+
+def is_owner(user):
+    if not getattr(user, 'is_authenticated', False) or user.school_id is None:
+        return False
+    return owners(user.school_id).filter(pk=user.pk).exists()
 
 
 def effective_permissions(user):

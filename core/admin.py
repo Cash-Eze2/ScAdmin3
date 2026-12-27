@@ -4,7 +4,7 @@ from .models import (
     User, Teacher, Student, Class, Subject,
     Enrollment, Attendance, DailyAttendance, AttendanceChange, AttendanceCorrection, Grade,
     FeeStructure, FeePayment, Timetable, AcademicSession,
-    Parent, Accountant, SchoolSettings, AuditLog, IdentityVerification,
+    Parent, Accountant, SchoolSettings, AuditLog, IdentityVerification, ApprovalRequest,
     Announcement, Assignment, Submission, Message, School, Plan,
 )
 
@@ -154,9 +154,35 @@ class FeeStructureAdmin(admin.ModelAdmin):
 # ── Fee Payment ───────────────────────────────────────────
 @admin.register(FeePayment)
 class FeePaymentAdmin(admin.ModelAdmin):
-    list_display  = ('student', 'fee_structure', 'amount_paid', 'method', 'date', 'receipt_number')
+    """Read-only: receipts are voided or corrected inside the school's app, never edited or deleted."""
+    list_display  = ('student', 'fee_structure', 'amount_paid', 'method', 'date', 'receipt_number', 'session', 'voided_at')
     search_fields = ('student__user__username', 'receipt_number')
     list_filter   = ('date', 'fee_structure')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ApprovalRequest)
+class ApprovalRequestAdmin(admin.ModelAdmin):
+    """Read-only history of financial requests and decisions."""
+    list_display = ('requested_at', 'kind', 'summary', 'amount', 'state', 'requested_by', 'decided_by')
+    list_filter  = ('kind', 'state')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 # ── Timetable ─────────────────────────────────────────────
@@ -201,7 +227,7 @@ class SchoolSettingsAdmin(admin.ModelAdmin):
 @admin.register(AuditLog)
 class AuditLogAdmin(admin.ModelAdmin):
     """Read-only: an audit log nobody can edit is the point of having one."""
-    list_display  = ('created_at', 'actor', 'action', 'detail', 'level', 'ip_address')
+    list_display  = ('created_at', 'actor', 'action', 'detail', 'changes', 'level', 'ip_address')
     list_filter   = ('level',)
     search_fields = ('action', 'detail', 'actor__username')
 

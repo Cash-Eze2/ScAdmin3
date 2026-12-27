@@ -8,6 +8,18 @@
 <div class="alert warning mb">{% icon 'alert' %} {{ waiting|length }} promotion list{{ waiting|length|pluralize }} waiting for approval:
   {% for b in waiting %}<a class="link" href="{% url 'promotion_detail' b.pk %}">{{ b.from_class.name }} ({{ b.from_session.name }} → {{ b.to_session.name }})</a>{% if not forloop.last %}, {% endif %}{% endfor %}</div>
 {% endif %}
+{% if money %}
+<section class="grid grid-3 mb">
+  {% if money.to_approve is not None %}<a class="card stat" href="{% url 'approvals' %}"><div class="stat-label">{% icon 'shield' 'i-sm' %} Waiting for your approval</div>
+    <div class="stat-value">{{ money.to_approve }}</div><div class="stat-note {% if money.to_approve %}warn{% endif %}">waivers, fee changes, expenses, receipts</div></a>{% endif %}
+  {% if money.fees %}<a class="card stat" href="{% url 'fees_overview' %}"><div class="stat-label">{% icon 'wallet' 'i-sm' %} Fees collected this year</div>
+    <div class="stat-value">{{ money.fees.pct }}%</div><div class="stat-note">{{ money.fees.collected|money:currency_symbol }} of {{ money.fees.expected|money:currency_symbol }}</div></a>
+  <a class="card stat" href="{% url 'debtors' %}"><div class="stat-label">{% icon 'clock' 'i-sm' %} Owed over 90 days</div>
+    <div class="stat-value">{{ money.over_90|money:currency_symbol }}</div><div class="stat-note">{{ money.fees.owing_count }} pupil{{ money.fees.owing_count|pluralize }} owe this year</div></a>{% endif %}
+  <a class="card stat" href="{% url 'expenses' %}"><div class="stat-label">{% icon 'clip' 'i-sm' %} Spent this month</div>
+    <div class="stat-value">{{ money.expenses.month|money:currency_symbol }}</div><div class="stat-note">{{ money.expenses.today|money:currency_symbol }} today</div></a>
+</section>
+{% endif %}
 <section class="grid grid-3 mb">
   {% if on_roll is not None %}<div class="card stat"><div class="stat-label">{% icon 'users' 'i-sm' %} Pupils on roll</div><div class="stat-value">{{ on_roll }}</div></div>{% endif %}
   <div class="card stat"><div class="stat-label">{% icon 'clip' 'i-sm' %} Left this year</div>

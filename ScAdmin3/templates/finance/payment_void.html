@@ -1,0 +1,19 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Void or correct {{ payment.receipt_number }}{% endblock %}
+{% block page_title %}Void or correct receipt {{ payment.receipt_number }}{% endblock %}
+{% block page_subtitle %}{{ payment.student.user.display_name }} · {{ payment.fee_structure.class_name }} · {{ payment.fee_structure.get_term_display }} · {{ payment.amount_paid|money:currency_symbol }}{% endblock %}
+{% block content %}
+<div class="card form-card">
+  <div class="alert info">{% icon 'alert' %} Receipts are never deleted. Voiding keeps this receipt, marked void, and takes it out of every total.
+    Correcting voids it and issues a new receipt for the right amount that points back to this one.
+    {% if needs_approval %}<strong>The proprietor must approve this first.</strong>{% endif %}</div>
+  <form method="post" novalidate>{% csrf_token %}
+    {% include "partials/form_fields.html" %}
+    <div class="form-actions">
+      <button class="btn btn-danger">{% if needs_approval %}Send for approval{% else %}Confirm{% endif %}</button>
+      <a href="{% url 'receipt' payment.pk %}" class="btn btn-ghost">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

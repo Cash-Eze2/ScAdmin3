@@ -7,7 +7,7 @@ from django.utils.text import slugify
 from .models import (
     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment,
     FeeStructure, FeePayment, Timetable, AcademicSession, AcademicTerm, Leader, StaffResponsibility,
-    StudentTermReport, StudentAward,
+    StudentTermReport, StudentAward, FeeWaiver, Expense, SalaryScale,
     SchoolSettings, IdentityVerification, Announcement, Assignment, Submission, Message,
     ghana_card_validator,
 )
@@ -556,10 +556,8 @@ class FeePaymentForm(StyledFormMixin, forms.ModelForm):
         if student and fs and amount is not None:
             if amount <= 0:
                 raise forms.ValidationError("Amount must be greater than zero.")
-            paid = (FeePayment.objects.filter(student=student, fee_structure=fs)
-                    .exclude(pk=self.instance.pk)
-                    .aggregate(t=Sum('amount_paid'))['t'] or 0)
-            remaining = fs.amount - paid
+            from .finance import remaining_for
+            remaining = remaining_for(student, fs, exclude_payment=self.instance if self.instance.pk else None)
             if amount > remaining:
                 raise forms.ValidationError(f"This is more than the remaining balance ({remaining}).")
         return data
@@ -919,3 +917,103 @@ class BrandingForm(StyledFormMixin, forms.ModelForm):
             raise forms.ValidationError(f'The logo is too large ({w} × {h}). Use one under 4000 pixels wide.')
         logo.name = f'logo-{secrets.token_hex(6)}.{LOGO_FORMATS[fmt]}'
         return logo
+
+
+# ══════════════════════════════════════════════════════════
+#   FINANCIAL CONTROLS AND APPROVALS
+# ══════════════════════════════════════════════════════════
+class FeePaymentEditForm(StyledFormMixin, forms.ModelForm):
+    """Editing a receipt: only how it was paid. The amount, pupil and fee can't be changed;
+    use "Void or correct" instead, so the old and new figures stay on record."""
+    class Meta:
+        model  = FeePayment
+        fields = ['method', 'reference']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+
+class PaymentVoidForm(StyledFormMixin, forms.Form):
+    ACTIONS = (('void', 'Void this receipt (the money was not received, or it was recorded twice)'),
+               ('correct', 'Correct the amount (void it and issue a corrected receipt)'))
+    action     = forms.ChoiceField(choices=ACTIONS, widget=forms.RadioSelect, initial='void')
+    new_amount = forms.DecimalField(required=False, min_value=0.01, max_digits=10, decimal_places=2,
+                                    label='Correct amount', help_text='Only for a correction.')
+    reason     = forms.CharField(max_length=200, widget=forms.Textarea(attrs={'rows': 2}),
+                                 help_text='Kept with the receipt and in the audit trail.')
+
+    def __init__(self, *args, payment=None, **kwargs):
+        self.payment = payment
+        super().__init__(*args, **kwargs)
+        self._style()
+
+    def clean(self):
+        data = super().clean()
+        if data.get('action') == 'correct':
+            amount = data.get('new_amount')
+            if amount is None:
+                self.add_error('new_amount', 'Enter the correct amount.')
+            elif self.payment is not None and amount == self.payment.amount_paid:
+                self.add_error('new_amount', 'That is the amount already on the receipt.')
+        return data
+
+
+class FeeWaiverForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model  = FeeWaiver
+        fields = ['student', 'session', 'kind', 'fee_structure', 'percent', 'amount', 'reason']
+        labels = {'fee_structure': 'Term fee', 'percent': 'Percentage off', 'amount': 'Or a fixed amount off'}
+        help_texts = {'percent': 'e.g. 50 for half fees. Use either a percentage or an amount.'}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['student'].queryset = Student.objects.select_related('user').order_by('user__last_name', 'user__first_name')
+        self.fields['fee_structure'].queryset = FeeStructure.objects.select_related('class_name').order_by('class_name__name', 'term')
+        self.fields['fee_structure'].required = False
+        self.fields['fee_structure'].empty_label = 'Every term this year'
+        if not self.instance.pk and not self.initial.get('session'):
+            current = AcademicSession.current()
+            self.fields['session'].initial = current.name if current else ''
+        self._style()
+
+    def clean(self):
+        data = super().clean()
+        student, fs = data.get('student'), data.get('fee_structure')
+        if student and fs and not Enrollment.objects.filter(student=student, class_name=fs.class_name,
+                                                            session=data.get('session')).exists():
+            self.add_error('fee_structure', f'{student} is not enrolled in {fs.class_name} for {data.get("session")}.')
+        return data
+
+
+class ExpenseForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model   = Expense
+        fields  = ['date', 'category', 'payee', 'amount', 'description']
+        widgets = {'date': forms.DateInput(attrs={'type': 'date'})}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+
+class SalaryScaleForm(StyledFormMixin, forms.ModelForm):
+    reason = forms.CharField(max_length=300, required=False, help_text='Why the change is needed.')
+
+    class Meta:
+        model  = SalaryScale
+        fields = ['name', 'monthly_amount', 'description', 'is_active']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+
+class FinanceSettingsForm(StyledFormMixin, forms.ModelForm):
+    class Meta:
+        model  = SchoolSettings
+        fields = ['require_finance_approval', 'expense_approval_threshold']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()

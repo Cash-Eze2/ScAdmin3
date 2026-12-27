@@ -2,6 +2,7 @@ from django.urls import path
 from django.contrib.auth import views as auth_views
 from . import views, auth_views as sign_in, platform_views as platform, school_views, attendance_views
 from . import academic_views as academic
+from . import finance_views as finance
 
 urlpatterns = [
     # ── Sign in / out ──
@@ -107,6 +108,20 @@ urlpatterns = [
     path('promotion/<int:pk>/',              academic.promotion_detail,     name='promotion_detail'),
     path('staff/permissions/',               academic.staff_permissions,    name='staff_permissions'),
     path('staff/permissions/<int:pk>/',      academic.user_permissions,     name='user_permissions'),
+
+    # ── Financial controls, approvals and audit trail ──
+    path('audit/',                           finance.audit_trail,       name='audit_trail'),
+    path('approvals/',                       finance.approvals_inbox,   name='approvals'),
+    path('approvals/<int:pk>/',              finance.approval_detail,   name='approval_detail'),
+    path('fees/payments/<int:pk>/void/',     finance.payment_void,      name='payment_void'),
+    path('fees/waivers/',                    finance.waivers,           name='waivers'),
+    path('fees/waivers/new/',                finance.waiver_new,        name='waiver_new'),
+    path('fees/expenses/',                   finance.expenses,          name='expenses'),
+    path('fees/expenses/new/',               finance.expense_new,       name='expense_new'),
+    path('fees/salary-scales/',              finance.salary_scales,     name='salary_scales'),
+    path('fees/salary-scales/new/',          finance.salary_scale_edit, name='salary_scale_new'),
+    path('fees/salary-scales/<int:pk>/',     finance.salary_scale_edit, name='salary_scale_edit'),
+    path('fees/debtors/',                    finance.debtors,           name='debtors'),
 
     # ── Communication ──
     path('announcements/',      views.announcements,    name='announcements'),

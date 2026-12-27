@@ -9,6 +9,7 @@
   <div class="alert info">{% icon 'alert' %} They leave class lists and can no longer sign in. Their results, attendance, payments and class history are all kept, and the record can be restored from their history page.</div>
   {% else %}
   <p>You're about to delete <strong>{{ object }}</strong>.</p>
+  {% if kind == 'fee-structures' %}<div class="alert info">{% icon 'alert' %} If the proprietor approves fee changes, this is sent to them first. A fee with payments recorded against it is always kept.</div>{% endif %}
   {% if cfg.delete_user %}<div class="alert warning">{% icon 'alert' %} This also removes their sign-in and everything linked to them. It can't be undone.</div>{% endif %}
   {% endif %}
   <form method="post">{% csrf_token %}

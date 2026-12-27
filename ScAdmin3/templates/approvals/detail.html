@@ -1,0 +1,42 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}{{ req.get_kind_display }}{% endblock %}
+{% block page_title %}{{ req.get_kind_display }}{% endblock %}
+{% block page_subtitle %}{{ req.summary }}{% endblock %}
+{% block top_actions %}<a href="{% url 'approvals' %}" class="btn btn-light">{% icon 'back' %} All requests</a>{% endblock %}
+{% block content %}
+<div class="card form-card">
+  <div class="card-head">
+    <span class="card-title">Request</span>
+    <span class="badge {% if req.state == 'pending' %}amber{% elif req.state == 'approved' %}green{% elif req.state == 'rejected' %}red{% else %}muted{% endif %}">{% if req.auto_applied %}Applied straight away{% else %}{{ req.get_state_display }}{% endif %}</span>
+  </div>
+  <div class="kv">
+    <div><span>Asked by</span><strong>{{ req.requested_by.display_name|default:"—" }}{% if req.requested_by %} · {{ req.requested_by.get_role_display }}{% endif %}</strong></div>
+    <div><span>When</span><strong>{{ req.requested_at|date:"j M Y, H:i" }}</strong></div>
+    {% if req.student %}<div><span>Pupil</span><strong>{{ req.student.user.display_name }} · {{ req.student.admission_number }}</strong></div>{% endif %}
+    {% if req.amount is not None %}<div><span>Amount</span><strong>{{ req.amount|money:currency_symbol }}</strong></div>{% endif %}
+    {% for label, value in details %}<div><span>{{ label }}</span><strong>{{ value|default:"—" }}</strong></div>{% endfor %}
+    {% if waiver %}<div><span>Waiver</span><strong>{{ waiver.describe }}</strong></div>{% endif %}
+    {% if expense %}<div><span>Expense</span><strong>{{ expense.get_category_display }} · {{ expense.payee }} · {{ expense.date|date:"j M Y" }}</strong></div>{% endif %}
+    {% if req.reason %}<div><span>Reason given</span><strong>{{ req.reason }}</strong></div>{% endif %}
+    {% if req.decided_by %}<div><span>Decided by</span><strong>{{ req.decided_by.display_name }} · {{ req.decided_at|date:"j M Y, H:i" }}</strong></div>{% endif %}
+    {% if req.decision_note %}<div><span>Note</span><strong>{{ req.decision_note }}</strong></div>{% endif %}
+  </div>
+  {% if req.payment %}<p class="mt"><a class="link" href="{% url 'receipt' req.payment.pk %}">See receipt {{ req.payment.receipt_number }} →</a></p>{% endif %}
+  {% if can_decide %}
+  <form method="post" class="mt">{% csrf_token %}
+    <label class="form-label" for="note">Note (required to reject)</label>
+    <input id="note" name="note" class="form-control" maxlength="300" placeholder="e.g. Approved for Term 2 only">
+    <div class="form-actions">
+      <button class="btn btn-primary" name="action" value="approve">{% icon 'tick' %} Approve</button>
+      <button class="btn btn-danger" name="action" value="reject">{% icon 'x' %} Reject</button>
+    </div>
+  </form>
+  {% elif can_cancel %}
+  <div class="alert info mt">{% icon 'clock' %} Waiting for the proprietor. Nothing changes until they approve it.</div>
+  <form method="post">{% csrf_token %}<button class="btn btn-ghost danger-text" name="action" value="cancel">Withdraw request</button></form>
+  {% elif req.is_pending %}
+  <div class="alert info mt">{% icon 'clock' %} You asked for this, so someone else with approval rights must decide it.</div>
+  {% endif %}
+</div>
+{% endblock %}

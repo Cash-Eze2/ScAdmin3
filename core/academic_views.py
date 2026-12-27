@@ -23,7 +23,7 @@ from .models import (
     PromotionDecision, StaffResponsibility, Student, StudentStatusChange, StudentTermReport, User,
 )
 from .permissions import (
-    LEADERSHIP_KINDS, LABELS, effective_permissions, forget, grouped, has_perm, permission_required,
+    LEADERSHIP_KINDS, LABELS, SENSITIVE, effective_permissions, is_owner, forget, grouped, has_perm, permission_required,
     sections_for,
 )
 from .security import audit
@@ -74,7 +74,21 @@ def leadership_dashboard(request):
                   if 'promotion.manage' in perms else None,
         'recent_changes': StudentStatusChange.objects.select_related('student__user', 'changed_by')[:8]
                           if perms & {'students.view_all', 'students.lifecycle'} else [],
+        'money': _leader_money(request.user, perms),
     })
+
+
+def _leader_money(user, perms):
+    """Fee collection, debtors, expenses and requests waiting, for a proprietor's dashboard."""
+    from . import approvals, finance
+    if not perms & {'reports.financial', 'finance.approve'}:
+        return None
+    _rows, debt = finance.debtors() if 'reports.financial' in perms else ([], {})
+    return {
+        'fees': finance.year_totals() if 'reports.financial' in perms else None,
+        'over_90': debt.get('d90'), 'expenses': finance.expense_summary(),
+        'to_approve': approvals.pending_for(user).count() if 'finance.approve' in perms else None,
+    }
 
 
 # ══════════════════════════════════════════════════════════
@@ -386,13 +400,17 @@ def user_permissions(request, pk):
         return redirect('staff_permissions')
     if person.role in ('admin', 'owner') and me.role not in ('admin', 'owner'):
         raise PermissionDenied
+    # Only a proprietor can change a proprietor's access.
+    if is_owner(person) and not is_owner(me):
+        messages.error(request, "Only the proprietor can change a proprietor's access.")
+        return redirect('staff_permissions')
     form = ResponsibilityForm(request.POST if request.POST.get('action') == 'add_resp' else None)
     if request.method == 'POST':
         action = request.POST.get('action')
         if action == 'save_grants':
             for code in LABELS:
                 choice = request.POST.get(f'perm_{code}', 'default')
-                if code in ('leadership.appoint', 'users.permissions', 'school.settings') and not can_lead:
+                if code in SENSITIVE and not can_lead:
                     continue
                 if choice == 'default':
                     PermissionGrant.objects.filter(user=person, code=code).delete()
@@ -424,7 +442,7 @@ def user_permissions(request, pk):
     grants = {g.code: g for g in PermissionGrant.objects.filter(user=person)}
     effective = effective_permissions(person)
     groups = [(group, [{'code': c, 'label': l, 'grant': grants.get(c), 'on': c in effective,
-                        'locked': c in ('leadership.appoint', 'users.permissions', 'school.settings') and not can_lead}
+                        'locked': c in SENSITIVE and not can_lead}
                        for c, l in items]) for group, items in grouped()]
     return render(request, 'permissions/user.html', {
         'person': person, 'groups': groups, 'form': form,

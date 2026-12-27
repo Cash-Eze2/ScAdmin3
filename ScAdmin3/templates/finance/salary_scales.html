@@ -1,0 +1,26 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Salary scales{% endblock %}
+{% block page_title %}Salary scales{% endblock %}
+{% block page_subtitle %}Approved monthly amounts for each grade of staff{% endblock %}
+{% block top_actions %}{% if can_edit %}<a href="{% url 'salary_scale_new' %}" class="btn btn-primary">{% icon 'plus' %} Add a scale</a>{% endif %}{% endblock %}
+{% block content %}
+{% if waiting %}<a class="alert warning" href="{% url 'approvals' %}?kind=salary_scale" style="display:flex">{% icon 'clock' %} {{ waiting|length }} salary-scale change{{ waiting|length|pluralize }} waiting for approval →</a>{% endif %}
+<div class="card flush">
+  <div class="table-wrap"><table class="table stack-sm">
+    <thead><tr><th>Scale</th><th class="right">Monthly amount</th><th>Notes</th><th>Status</th><th>Approved by</th><th></th></tr></thead>
+    <tbody>
+    {% for s in scales %}
+      <tr>
+        <td><strong>{{ s.name }}</strong></td>
+        <td data-label="Monthly amount" class="right nowrap">{{ s.monthly_amount|money:currency_symbol }}</td>
+        <td data-label="Notes" class="small">{{ s.description|default:"—" }}</td>
+        <td data-label="Status">{% if s.is_active %}<span class="badge green">In use</span>{% else %}<span class="badge muted">Not in use</span>{% endif %}</td>
+        <td data-label="Approved by">{{ s.approved_by.display_name|default:"—" }}</td>
+        <td class="actions">{% if can_edit %}<a class="link small" href="{% url 'salary_scale_edit' s.pk %}">Change</a>{% endif %}</td>
+      </tr>
+    {% empty %}<tr><td colspan="6" class="empty">{% icon 'card' %}No salary scales yet.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}

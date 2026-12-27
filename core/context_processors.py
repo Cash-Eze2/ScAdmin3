@@ -37,8 +37,13 @@ def _nav(user):
                 ('Timetable', r('timetable_week'), 'calendar', ['timetable', 'timetable_week']),
             ]),
             ('Operations', [
-                ('Fees', r('fees_overview'), 'wallet', ['fees_overview', 'fee-structures', 'payments']),
+                ('Fees', r('fees_overview'), 'wallet', ['fees_overview', 'fee-structures', 'payments', 'payment_void']),
+                ('Waivers', r('waivers'), 'card', ['waivers', 'waiver_new']),
+                ('Expenses', r('expenses'), 'clip', ['expenses', 'expense_new']),
+                ('Salary scales', r('salary_scales'), 'card', ['salary_scales', 'salary_scale_new', 'salary_scale_edit']),
+                ('Approvals', r('approvals'), 'check', ['approvals', 'approval_detail']),
                 ('Reports', r('reports'), 'chart', ['reports']),
+                ('Debtor aging', r('debtors'), 'clock', ['debtors']),
                 ('Announcements', r('announcements'), 'megaphone', ['announcements', 'announcement_new']),
                 ('Messages', r('inbox'), 'mail', ['inbox', 'message_new', 'message_detail']),
             ]),
@@ -46,6 +51,7 @@ def _nav(user):
                 ('School & plan', r('school_settings'), 'cog', ['school_settings']),
                 ('Identity checks', r('identity_queue'), 'shield', ['identity_queue', 'identity_review']),
                 ('Security & audit', r('security_settings'), 'lock', ['security_settings']),
+                ('Audit trail', r('audit_trail'), 'shield', ['audit_trail']),
                 ('Academic years', r('record_list', args=['sessions']), 'calendar', ['sessions']),
                 ('Term dates', r('record_list', args=['terms']), 'calendar', ['terms']),
                 ('Leadership', r('record_list', args=['leaders']), 'users', ['leaders']),
@@ -80,7 +86,12 @@ def _nav(user):
             ('Fees', [
                 ('Payments', r('record_list', args=['payments']), 'wallet', ['payments']),
                 ('Fee structures', r('record_list', args=['fee-structures']), 'clip', ['fee-structures']),
+                ('Waivers', r('waivers'), 'card', ['waivers', 'waiver_new']),
+                ('Expenses', r('expenses'), 'clip', ['expenses', 'expense_new']),
+                ('Salary scales', r('salary_scales'), 'card', ['salary_scales', 'salary_scale_new', 'salary_scale_edit']),
+                ('My requests', r('approvals'), 'check', ['approvals', 'approval_detail']),
                 ('Balances report', r('reports'), 'chart', ['reports']),
+                ('Debtor aging', r('debtors'), 'clock', ['debtors']),
             ]),
             ('Communicate', [
                 ('Messages', r('inbox'), 'mail', ['inbox', 'message_new', 'message_detail']),
@@ -129,12 +140,32 @@ def _leader_nav(user):
         academics.append(('Students', r('student_directory'), 'users', ['student_directory', 'student_profile']))
     if can('promotion.manage') or can('promotion.approve'):
         academics.append(('Promotion', r('promotion_list'), 'chart', ['promotion_list', 'promotion_detail', 'promotion_new']))
-    if can('reports.financial'):
-        academics.append(('Reports', r('reports'), 'chart', ['reports']))
     if academics:
         groups.append(('Academics', academics))
+    money = []
+    if can('finance.approve'):
+        money.append(('Approvals', r('approvals'), 'check', ['approvals', 'approval_detail']))
+    if can('fees.view') or can('fees.manage'):
+        money.append(('Fees', r('fees_overview'), 'wallet', ['fees_overview']))
+        money.append(('Waivers', r('waivers'), 'card', ['waivers', 'waiver_new']))
+    if can('reports.financial'):
+        money.append(('Reports', r('reports'), 'chart', ['reports']))
+        money.append(('Debtor aging', r('debtors'), 'clock', ['debtors']))
+    if can('reports.financial') or can('expenses.request') or can('finance.approve'):
+        money.append(('Expenses', r('expenses'), 'clip', ['expenses', 'expense_new']))
+    if can('salary.manage') or can('finance.approve'):
+        money.append(('Salary scales', r('salary_scales'), 'card', ['salary_scales', 'salary_scale_edit', 'salary_scale_new']))
+    if money:
+        groups.append(('Finance', money))
+    people = []
     if can('staff.manage') or can('users.permissions'):
-        groups.append(('People', [('Staff permissions', r('staff_permissions'), 'lock', ['staff_permissions', 'user_permissions'])]))
+        people.append(('Staff permissions', r('staff_permissions'), 'lock', ['staff_permissions', 'user_permissions']))
+    if can('leadership.appoint'):
+        people.append(('Leadership', r('record_list', args=['leaders']), 'users', ['leaders']))
+    if can('audit.view'):
+        people.append(('Audit trail', r('audit_trail'), 'shield', ['audit_trail']))
+    if people:
+        groups.append(('Oversight', people))
     groups.append(('Communicate', [
         ('Messages', r('inbox'), 'mail', ['inbox', 'message_new', 'message_detail']),
         ('Announcements', r('announcements'), 'megaphone', ['announcements', 'announcement_new']),
@@ -178,7 +209,7 @@ def _bottom_nav(user, groups):
     items = [item for _, links in groups for item in links]
     wanted = {
         'admin': ['Dashboard', 'Students', 'Fees', 'Messages'],
-        'owner': ['Dashboard', 'Students', 'Reports', 'Messages'],
+        'owner': ['Dashboard', 'Approvals', 'Fees', 'Audit trail'],
         'head': ['Dashboard', 'Students', 'Promotion', 'Messages'],
         'coordinator': ['Dashboard', 'Students', 'Reports', 'Messages'],
         'teacher': ['Dashboard', 'Attendance', 'My classes', 'Messages'],

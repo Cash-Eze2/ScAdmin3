@@ -1,20 +1,26 @@
 {% extends "page_base.html" %}
 {% load scadmin %}
-{% block title %}{% if archive %}Archive{% else %}Delete{% endif %} {{ cfg.singular }}{% endblock %}
-{% block page_title %}{% if archive %}Archive{% else %}Delete{% endif %} {{ cfg.singular }}?{% endblock %}
+{% block title %}{% if archive %}Archive{% elif deactivate %}Turn off{% elif reactivate %}Turn on{% else %}Delete{% endif %} {{ cfg.singular }}{% endblock %}
+{% block page_title %}{% if archive %}Archive {{ cfg.singular }}?{% elif deactivate %}Turn off this account?{% elif reactivate %}Turn this account back on?{% else %}Delete {{ cfg.singular }}?{% endif %}{% endblock %}
 {% block content %}
 <div class="card form-card">
   {% if archive %}
   <p>You're about to archive <strong>{{ object }}</strong>.</p>
   <div class="alert info">{% icon 'alert' %} They leave class lists and can no longer sign in. Their results, attendance, payments and class history are all kept, and the record can be restored from their history page.</div>
+  {% elif deactivate %}
+  <p><strong>{{ object }}</strong> will no longer be able to sign in.</p>
+  <div class="alert info">{% icon 'alert' %} Nothing is deleted. Registers they marked, results they entered and receipts they recorded keep their name. Any leadership or other responsibility they hold ends. You can turn the account back on later.</div>
+  {% elif reactivate %}
+  <p><strong>{{ object }}</strong> will be able to sign in again.</p>
+  <div class="alert info">{% icon 'alert' %} Responsibilities that ended when the account was turned off don't come back on their own. Give them again under Staff permissions if needed.</div>
   {% else %}
   <p>You're about to delete <strong>{{ object }}</strong>.</p>
   {% if kind == 'fee-structures' %}<div class="alert info">{% icon 'alert' %} If the proprietor approves fee changes, this is sent to them first. A fee with payments recorded against it is always kept.</div>{% endif %}
-  {% if cfg.delete_user %}<div class="alert warning">{% icon 'alert' %} This also removes their sign-in and everything linked to them. It can't be undone.</div>{% endif %}
+  <div class="alert info">{% icon 'alert' %} If results, attendance, payments or other history are linked to it, it is kept and nothing is deleted.</div>
   {% endif %}
   <form method="post">{% csrf_token %}
     <div class="form-actions">
-      <button class="btn btn-danger">{% if archive %}Yes, archive{% else %}{% icon 'trash' %} Yes, delete{% endif %}</button>
+      <button class="btn {% if reactivate %}btn-primary{% else %}btn-danger{% endif %}">{% if archive %}Yes, archive{% elif deactivate %}Yes, turn off{% elif reactivate %}Yes, turn on{% else %}{% icon 'trash' %} Yes, delete{% endif %}</button>
       <a href="{% url 'record_list' kind %}" class="btn btn-ghost">Cancel</a>
     </div>
   </form>

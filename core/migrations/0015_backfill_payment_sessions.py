@@ -12,16 +12,17 @@ from django.db import migrations
 
 
 def forwards(apps, schema_editor):
+    db = schema_editor.connection.alias if schema_editor else 'default'   # the database being migrated
     FeePayment = apps.get_model('core', 'FeePayment')
     Enrollment = apps.get_model('core', 'Enrollment')
     AcademicSession = apps.get_model('core', 'AcademicSession')
     years = {}
-    for s in AcademicSession.objects.exclude(start_date=None).exclude(end_date=None):
+    for s in AcademicSession.objects.using(db).exclude(start_date=None).exclude(end_date=None):
         years.setdefault(s.school_id, []).append(s)
     enrolled = {}
-    for e in Enrollment.objects.values('student_id', 'class_name_id', 'session'):
+    for e in Enrollment.objects.using(db).values('student_id', 'class_name_id', 'session'):
         enrolled.setdefault((e['student_id'], e['class_name_id']), set()).add(e['session'])
-    for p in FeePayment.objects.filter(session='').select_related('fee_structure'):
+    for p in FeePayment.objects.using(db).filter(session='').select_related('fee_structure'):
         options = enrolled.get((p.student_id, p.fee_structure.class_name_id), set())
         session = ''
         if len(options) == 1:
@@ -32,7 +33,7 @@ def forwards(apps, schema_editor):
                     session = s.name
                     break
         if session:
-            FeePayment.objects.filter(pk=p.pk).update(session=session)
+            FeePayment.objects.using(db).filter(pk=p.pk).update(session=session)
 
 
 class Migration(migrations.Migration):

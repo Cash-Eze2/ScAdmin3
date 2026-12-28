@@ -327,3 +327,23 @@ def platform_audit(request):
         logs = logs.filter(Q(action__icontains=q) | Q(detail__icontains=q))
     page = Paginator(logs, 30).get_page(request.GET.get('page'))
     return render(request, 'platform/audit.html', {'page': page, 'q': q})
+
+
+@platform_required
+def platform_backups(request):
+    """Read-only: backup and restore history and health. Backups are taken and restored from the
+    server's command line only (see docs/backup-and-recovery.md), never from a web page, and
+    backup files are never downloadable here."""
+    from django.conf import settings as conf
+    from . import backup
+    from .models import BackupRun, RestoreRun
+    latest = BackupRun.objects.filter(kind=BackupRun.FULL, verify_ok=True,
+                                      status__in=[BackupRun.OK, BackupRun.LOCAL_ONLY]).first()
+    return render(request, 'platform/backups.html', {
+        'problems': backup.health(), 'latest': latest,
+        'backups': BackupRun.objects.select_related('school')[:60],
+        'restores': RestoreRun.objects.select_related('backup')[:30],
+        'rpo': conf.BACKUP_RPO_HOURS, 'rto': conf.BACKUP_RTO_HOURS,
+        'offsite': backup.offsite().configured,
+        'last_drill': RestoreRun.objects.filter(status='ok', dry_run=False, is_production=False).first(),
+    })

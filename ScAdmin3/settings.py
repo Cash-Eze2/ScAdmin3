@@ -12,6 +12,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 from pathlib import Path
 import os
+import sys
 from decouple import config, Csv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -124,6 +125,23 @@ DATABASES = {
     }
 }
 
+# A separate database to practise restores in (see docs/backup-and-recovery.md). Never point
+# this at the live database. Restore commands refuse to write into 'default' except for the
+# narrow, logged "missing records" recovery.
+if config('RESTORE_DB_NAME', default=''):
+    DATABASES['staging'] = {
+        'ENGINE': config('RESTORE_DB_ENGINE', default='django.db.backends.mysql'),
+        'NAME': config('RESTORE_DB_NAME'),
+        'USER': config('RESTORE_DB_USER', default=''),
+        'PASSWORD': config('RESTORE_DB_PASSWORD', default=''),
+        'HOST': config('RESTORE_DB_HOST', default='127.0.0.1'),
+        'PORT': config('RESTORE_DB_PORT', default='3306'),
+        'OPTIONS': {'charset': 'utf8mb4'} if 'mysql' in config('RESTORE_DB_ENGINE', default='mysql') else {},
+    }
+elif 'test' in sys.argv[1:2]:
+    # The test suite practises restores in a throwaway SQLite database.
+    DATABASES['staging'] = {'ENGINE': 'django.db.backends.sqlite3', 'NAME': BASE_DIR / 'restore-test.sqlite3'}
+
 
 # Password validation
 # https://docs.djangoproject.com/en/5.2/ref/settings/#auth-password-validators
@@ -206,3 +224,45 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=True, cast=bool)
     SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', default=0, cast=int)
 
+
+# ── Backups (see docs/backup-and-recovery.md) ─────────────
+# Backups are encrypted before they leave the process. Keep BACKUP_ENCRYPTION_KEYS somewhere
+# other than this server too (a password manager): without it no backup can be restored.
+# Several comma-separated keys are allowed: the first encrypts, any of them can decrypt.
+# Make one with:  python manage.py backup new-key
+BACKUP_ENCRYPTION_KEYS = config('BACKUP_ENCRYPTION_KEYS', default='', cast=Csv())
+# Local copies. Must be outside the project, MEDIA_ROOT and anything the web server serves.
+BACKUP_DIR = Path(config('BACKUP_DIR', default=str(BASE_DIR.parent / 'scadmin-backups')))
+# Off-site copies: any S3-compatible store (AWS S3, Backblaze B2, Wasabi, DigitalOcean Spaces,
+# Cloudflare R2...). Use a bucket and keys that can only write and read backups.
+BACKUP_S3_BUCKET = config('BACKUP_S3_BUCKET', default='')
+BACKUP_S3_PREFIX = config('BACKUP_S3_PREFIX', default='scadmin/')
+BACKUP_S3_ENDPOINT_URL = config('BACKUP_S3_ENDPOINT_URL', default='') or None
+BACKUP_S3_REGION = config('BACKUP_S3_REGION', default='') or None
+BACKUP_S3_ACCESS_KEY_ID = config('BACKUP_S3_ACCESS_KEY_ID', default='')
+BACKUP_S3_SECRET_ACCESS_KEY = config('BACKUP_S3_SECRET_ACCESS_KEY', default='')
+# When to take scheduled backups. `python manage.py backup scheduled` runs every hour (cron or
+# a systemd timer) and takes whichever backup is due.
+BACKUP_HOURLY = config('BACKUP_HOURLY', default=False, cast=bool)
+BACKUP_DAILY_HOUR = config('BACKUP_DAILY_HOUR', default=2, cast=int)          # 02:00 server time
+BACKUP_WEEKLY_DAY = config('BACKUP_WEEKLY_DAY', default=6, cast=int)          # 0 = Monday, 6 = Sunday
+BACKUP_MONTHLY_DAY = config('BACKUP_MONTHLY_DAY', default=1, cast=int)
+# How many of each to keep. A backup is kept while any of its tiers is within its count.
+BACKUP_KEEP = {
+    'hourly': config('BACKUP_KEEP_HOURLY', default=24, cast=int),
+    'daily': config('BACKUP_KEEP_DAILY', default=14, cast=int),
+    'weekly': config('BACKUP_KEEP_WEEKLY', default=8, cast=int),
+    'monthly': config('BACKUP_KEEP_MONTHLY', default=12, cast=int),
+    'pre-migrate': config('BACKUP_KEEP_PRE_MIGRATE', default=10, cast=int),
+    'manual': config('BACKUP_KEEP_MANUAL', default=20, cast=int),
+    'pre-restore': config('BACKUP_KEEP_PRE_RESTORE', default=10, cast=int),
+}
+# Targets you plan to. `backup check` alerts when the newest good backup is older than the RPO.
+# Neither is "achieved" until a restore drill in staging has met it (see the docs).
+BACKUP_RPO_HOURS = config('BACKUP_RPO_HOURS', default=24, cast=int)
+BACKUP_RTO_HOURS = config('BACKUP_RTO_HOURS', default=8, cast=int)
+# Who hears about failed, unverified or overdue backups. Falls back to ADMINS.
+BACKUP_ALERT_EMAILS = config('BACKUP_ALERT_EMAILS', default='', cast=Csv())
+ADMINS = [('ScAdmin', e) for e in config('ADMIN_EMAILS', default='', cast=Csv())]
+MYSQLDUMP_PATH = config('MYSQLDUMP_PATH', default='mysqldump')
+MYSQL_PATH = config('MYSQL_PATH', default='mysql')

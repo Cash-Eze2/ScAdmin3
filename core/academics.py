@@ -386,7 +386,7 @@ def _term_of_date(day, terms):
     return None
 
 
-def history(student, filters=None):
+def history(student, filters=None, published_only=False):
     """Everything the student profile shows, filtered by academic year, term, class, subject
     (by name, so Mathematics in Basic 2 and Basic 3 line up), assessment type or examinations only."""
     f = {k: v for k, v in (filters or {}).items() if v}
@@ -396,6 +396,9 @@ def history(student, filters=None):
     enrolments.sort(key=lambda e: (_session_sort(e.session), e.class_name.journey_order))
 
     grades = Grade.objects.filter(student=student).select_related('subject', 'class_name', 'subject__class_name')
+    if published_only:                     # students and parents: published results only
+        from .results import published
+        grades = published(grades)
     if f.get('session'):
         grades = grades.filter(session=f['session'])
     if f.get('term'):
@@ -512,8 +515,11 @@ def history(student, filters=None):
     }
 
 
-def filter_options(student):
+def filter_options(student, published_only=False):
     grades = Grade.objects.filter(student=student)
+    if published_only:
+        from .results import published
+        grades = published(grades)
     sessions = sorted({s for s in grades.values_list('session', flat=True) if s} |
                       set(Enrollment.objects.filter(student=student).values_list('session', flat=True)), reverse=True)
     classes = sorted({e.class_name for e in Enrollment.objects.filter(student=student).select_related('class_name')},

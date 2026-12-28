@@ -18,7 +18,7 @@ from .models import (
     User, Student, Teacher, Accountant, Parent, Class, Subject, Enrollment, Attendance, DailyAttendance, Grade,
     FeePayment, FeeStructure, Timetable, AcademicSession, SchoolSettings, AuditLog,
     IdentityVerification, Announcement, Assignment, Submission, Message, School,
-    AttendanceChange, AttendanceCorrection, AcademicTerm, Leader,
+    AttendanceChange, AttendanceCorrection, AcademicTerm, Leader, GradeChange,
 )
 from .forms import (
     StudentForm, AdmissionForm, TeacherForm, AccountantForm, ParentForm, ClassForm, SubjectForm, EnrollmentForm,
@@ -137,20 +137,32 @@ def sort_classes(classes):
     return sorted(classes, key=lambda c: c.sort_key)
 
 
-def average_score(student, term=None):
+def family_grades(qs):
+    """Results a student or parent may see: only those on a published result sheet."""
+    from .results import published
+    return published(qs)
+
+
+def average_score(student, term=None, published_only=False):
     qs = this_year_grades().filter(student=student)
+    if published_only:
+        qs = family_grades(qs)
     if term:
         qs = qs.filter(term=term)
     avg = qs.aggregate(a=Avg('score'))['a']
     return round(float(avg), 1) if avg is not None else None
 
 
-def class_position(student, term):
-    """1-based rank of the student's average within their class for a term, and the class size."""
+def class_position(student, term, published_only=False):
+    """1-based rank of the student's average within their class for a term, and the class size.
+    published_only: rank on published results only, for anything a student or parent sees."""
     klass = student.current_class
     if not klass:
         return None, None
-    averages = (this_year_grades().filter(student__in=class_students(klass), term=term)
+    qs = this_year_grades().filter(student__in=class_students(klass), term=term)
+    if published_only:
+        qs = family_grades(qs)
+    averages = (qs
                 .values('student').annotate(a=Avg('score')).order_by('-a'))
     ranked = [row['student'] for row in averages]
     if student.pk not in ranked:
@@ -352,8 +364,9 @@ def student_snapshot(student):
     term = current_term()
     klass = student.current_class
     total, paid, balance = fee_summary(student)
-    position, class_size = class_position(student, term)
-    grades = this_year_grades().filter(student=student, term=term).select_related('subject')
+    # Only published results: this is what the student and their parents see.
+    position, class_size = class_position(student, term, published_only=True)
+    grades = family_grades(this_year_grades().filter(student=student, term=term)).select_related('subject')
     best = max(grades, key=lambda g: g.score, default=None)
     homework = []
     if klass:
@@ -366,9 +379,10 @@ def student_snapshot(student):
         'klass': klass, 'term_label': dict(Grade.TERMS)[term],
         'total_fee': total, 'amount_paid': paid, 'fee_balance': balance,
         'fee_pct': round(paid / total * 100) if total else 0,
-        'attendance_pct': attendance_pct(student), 'average': average_score(student, term),
+        'attendance_pct': attendance_pct(student), 'average': average_score(student, term, published_only=True),
         'position': position, 'class_size': class_size, 'best': best,
-        'recent_grades': Grade.objects.filter(student=student).select_related('subject').order_by('-id')[:4],
+        'recent_grades': family_grades(Grade.objects.filter(student=student, assessment_type='term'))
+                         .select_related('subject').order_by('-id')[:4],
         'homework': homework,
         'today_status': DailyAttendance.objects.filter(student=student, date=timezone.localdate()).values_list('status', flat=True).first(),
     }
@@ -704,6 +718,29 @@ def save_fee_structure(request, form, instance):
     return redirect('record_list', kind='fee-structures')
 
 
+def enrollment_history(enrollment):
+    """What a pupil did while in this class that year. An enrolment with any of this is kept."""
+    student, klass, year = enrollment.student, enrollment.class_name, enrollment.session
+    found = []
+    grades = Grade.objects.filter(student=student).filter(Q(class_name=klass) | Q(class_name__isnull=True, subject__class_name=klass))
+    if year:
+        grades = grades.filter(session__in=(year, ''))
+    if grades.exists():
+        found.append('results')
+    if DailyAttendance.objects.filter(student=student, class_name=klass).exists() or \
+            Attendance.objects.filter(student=student, subject__class_name=klass).exists():
+        found.append('attendance')
+    if FeePayment.objects.filter(student=student, fee_structure__class_name=klass).exists():
+        found.append('payments')
+    return found
+
+
+def protected_reason(error):
+    """A plain list of what still points at a record Django refused to delete."""
+    names = sorted({obj._meta.verbose_name_plural for obj in error.protected_objects})
+    return ', '.join(names[:4]) or 'other records'
+
+
 @login_required
 def record_delete(request, kind, pk):
     cfg = get_record_config(request, kind)
@@ -728,18 +765,45 @@ def record_delete(request, kind, pk):
             messages.success(request, f"{obj.user.display_name} archived. Their records are kept and can be restored.")
             return redirect('record_list', kind=kind)
         return render(request, 'record_confirm_delete.html', {'object': obj, 'cfg': cfg, 'kind': kind, 'archive': True})
+    if cfg.get('delete_user'):
+        # Staff and parents are never deleted: who marked a register, entered a result or recorded
+        # a receipt stays on the record. "Delete" turns their sign-in off; it can be turned back on.
+        person = obj.user
+        if person.pk == request.user.pk:
+            messages.error(request, "You can't turn off your own account.")
+            return redirect('record_list', kind=kind)
+        if request.method == 'POST':
+            with transaction.atomic():
+                person.is_active = not person.is_active
+                person.save(update_fields=['is_active'])
+                if not person.is_active:
+                    person.responsibilities.filter(is_active=True).update(is_active=False, ended_at=timezone.now(),
+                                                                         ended_by=request.user)
+                audit(request, f"{'Reactivated' if person.is_active else 'Deactivated'} {cfg['singular']}",
+                      str(obj), 'warning', changes={'active': (not person.is_active, person.is_active)})
+            messages.success(request, f"{person.display_name} can sign in again." if person.is_active else
+                             f"{person.display_name} can no longer sign in. Everything they recorded is kept.")
+            return redirect('record_list', kind=kind)
+        return render(request, 'record_confirm_delete.html', {'object': obj, 'cfg': cfg, 'kind': kind,
+                                                              'deactivate': person.is_active,
+                                                              'reactivate': not person.is_active})
+    if kind == 'enrollments':
+        history = enrollment_history(obj)
+        if history:
+            messages.error(request, f"This enrolment has {', '.join(history)} recorded, so it is kept. "
+                           "To move the pupil, change their class or status instead.")
+            return redirect('record_list', kind=kind)
     if request.method == 'POST':
         label = str(obj)
         from django.db.models import ProtectedError
         try:
-            if cfg.get('delete_user'):
-                obj.user.delete()
-            else:
+            with transaction.atomic():
                 obj.delete()
-        except ProtectedError:
-            messages.error(request, f"This {cfg['singular']} is used by classes or promotion lists, so it is kept.")
+                audit(request, f"Deleted {cfg['singular']}", label, 'warning')
+        except ProtectedError as e:
+            messages.error(request, f"This {cfg['singular']} is kept because {protected_reason(e)} are linked to it. "
+                           "Mark it inactive instead.")
             return redirect('record_list', kind=kind)
-        audit(request, f"Deleted {cfg['singular']}", label, 'warning')
         messages.success(request, f"{cfg['singular'].capitalize()} deleted.")
         return redirect('record_list', kind=kind)
     return render(request, 'record_confirm_delete.html', {'object': obj, 'cfg': cfg, 'kind': kind})
@@ -1081,52 +1145,126 @@ def mark_attendance(request, subject_id):
     })
 
 
+def _parse_mark(raw, top):
+    value = Decimal(raw)
+    if not Decimal('0') <= value <= Decimal(top):
+        raise ValueError
+    return value
+
+
 @role_required('teacher', 'admin')
 def enter_grades(request, subject_id):
+    """Mark entry for one subject and term. With assessment components set up, a column per
+    component and the term result is worked out from the weights; otherwise one score out of
+    100. Marks can only change while the result sheet is a draft; once it has been submitted
+    once, every change needs a reason and is kept in the mark history."""
+    from . import results
+    from django.core.exceptions import ValidationError
+    from decimal import InvalidOperation
     subject = get_object_or_404(Subject.objects.select_related('class_name'), pk=subject_id)
     check_subject_access(request.user, subject)
     term = request.POST.get('term') or request.GET.get('term') or current_term()
-    students = class_students(subject.class_name)
+    if term not in dict(Grade.TERMS):
+        term = current_term()
+    students = list(class_students(subject.class_name).select_related('user'))
     errors = []
     # The academic year the results belong to: the class's own year, else the current one.
     klass = subject.class_name
     year = klass.academic_session.name if klass.academic_session_id else (current_session_name() or '')
+    sheet = results.sheet_for(subject, year, term)
+    comps = results.components_for(klass.section)
+    weighted = any(c.counts_to_term for c in comps)
+    reason = request.POST.get('reason', '').strip()
 
     if request.method == 'POST':
-        saved = 0
+        action = request.POST.get('action', 'save')
+        if sheet.is_locked:
+            messages.error(request, f"These results are {sheet.get_status_display().lower()}, so marks can't change. "
+                           "Ask whoever approves results to reopen them.")
+            return redirect(f"{request.path}?term={term}")
+        entries = []          # (student, component or None, value, remarks)
         for student in students:
-            raw = request.POST.get(f'score_{student.pk}', '').strip()
             remarks = request.POST.get(f'remarks_{student.pk}', '').strip()
-            if raw == '':
-                continue
-            try:
-                score = float(raw)
-                if not 0 <= score <= 100:
-                    raise ValueError
-            except ValueError:
-                errors.append(f"{student.user.display_name}: score must be 0–100.")
-                continue
-            old = Grade.objects.filter(student=student, subject=subject, term=term, session=year,
-                                       assessment_type='term').first()
-            if old and float(old.score) != score:
-                audit(request, 'Changed grade', f"{student.user.display_name} · {subject.name} · {old.score}→{score:g}", 'warning')
-            Grade.objects.update_or_create(student=student, subject=subject, term=term, session=year,
-                                           assessment_type='term',
-                                           defaults={'score': score, 'remarks': remarks, 'recorded_by': request.user,
-                                                     'class_name': subject.class_name})
-            saved += 1
+            if weighted:
+                for c in comps:
+                    raw = request.POST.get(f'mark_{student.pk}_{c.pk}', '').strip()
+                    if raw == '':
+                        continue
+                    try:
+                        entries.append((student, c, _parse_mark(raw, c.out_of), remarks))
+                    except (ValueError, InvalidOperation):
+                        errors.append(f"{student.user.display_name}: {c.name} must be 0–{c.out_of:g}.")
+            else:
+                raw = request.POST.get(f'score_{student.pk}', '').strip()
+                if raw == '':
+                    continue
+                try:
+                    entries.append((student, None, _parse_mark(raw, 100), remarks))
+                except (ValueError, InvalidOperation):
+                    errors.append(f"{student.user.display_name}: score must be 0–100.")
+        if not errors and sheet.was_submitted and not reason:
+            for student, c, value, _ in entries:
+                old = Grade.objects.filter(student=student, subject=subject, term=term, session=year,
+                                           assessment_type=c.kind if c else 'term',
+                                           component_key=str(c.pk) if c else '').first()
+                if old and old.score != (value / c.out_of * 100 if c else value).quantize(Decimal('0.01')):
+                    errors.append('These results were submitted before. Say why you are changing marks.')
+                    break
         if not errors:
-            audit(request, 'Entered grades', f"{subject} · {dict(Grade.TERMS).get(term)} · {saved} student(s)")
-            messages.success(request, f"{saved} grade(s) saved.")
+            changed = 0
+            with transaction.atomic():
+                if not sheet.pk:
+                    sheet.save()
+                touched = {}
+                for student, c, value, remarks in entries:
+                    if c:
+                        _, did = results.record_mark(student=student, subject=subject, session=year, term=term,
+                                                     kind=c.kind, component=c, raw=value,
+                                                     score=value / c.out_of * 100, user=request.user, reason=reason)
+                        touched.setdefault(student.pk, (student, remarks))
+                    else:
+                        _, did = results.record_mark(student=student, subject=subject, session=year, term=term,
+                                                     kind='term', score=value, user=request.user, reason=reason,
+                                                     remarks=remarks)
+                    changed += did
+                for student, remarks in touched.values():
+                    marks = {g.component_id: g.raw_score for g in Grade.objects.filter(
+                        student=student, subject=subject, session=year, term=term, component__isnull=False)}
+                    score = results.term_score(marks, comps)
+                    if score is not None:
+                        _, did = results.record_mark(student=student, subject=subject, session=year, term=term,
+                                                     kind='term', score=score, user=request.user,
+                                                     reason=reason or 'Worked out from component marks',
+                                                     remarks=remarks)
+                audit(request, 'Entered grades', f"{subject} · {dict(Grade.TERMS).get(term)} · {len(entries)} mark(s)",
+                      'warning' if changed else 'info')
+            if action == 'submit':
+                try:
+                    results.submit(sheet, request.user, request.POST.get('note', ''))
+                    audit(request, 'Submitted results', str(sheet))
+                    messages.success(request, 'Marks saved and sent for approval.')
+                except ValidationError as e:
+                    messages.error(request, f"Marks saved, but not submitted: {' '.join(e.messages)}")
+            else:
+                messages.success(request, f"{len(entries)} mark(s) saved as a draft.")
             return redirect(f"{request.path}?term={term}")
 
+    marks = {}
+    for g in Grade.objects.filter(subject=subject, term=term, session=year):
+        marks[(g.student_id, g.component_id if g.component_id else 'term')] = g
+    rows = []
+    for st in students:
+        cells = [(c, marks.get((st.pk, c.pk))) for c in comps] if weighted else []
+        rows.append({'student': st, 'cells': cells, 'term': marks.get((st.pk, 'term'))})
     this_term = Grade.objects.filter(subject=subject, term=term, session=year, assessment_type='term')
-    existing = {g.student_id: g for g in this_term}
-    rows = [(s, existing.get(s.pk)) for s in students]
     avg = this_term.aggregate(a=Avg('score'))['a']
     return render(request, 'grades_enter.html', {
         'subject': subject, 'rows': rows, 'term': term, 'terms': Grade.TERMS, 'errors': errors,
         'class_avg': round(float(avg), 1) if avg is not None else None,
+        'sheet': sheet, 'comps': comps, 'weighted': weighted, 'reason': reason,
+        'weights_problem': results.weights_problem(comps), 'weight_total': results.weight_total(comps),
+        'changes': GradeChange.objects.filter(grade__subject=subject, grade__term=term, grade__session=year)
+                   .select_related('grade__student__user', 'changed_by')[:15] if sheet.pk else [],
     })
 
 
@@ -1182,7 +1320,8 @@ def child_context(request, student):
 @role_required('student', 'parent')
 def my_grades(request):
     student = student_for_request(request)
-    grades = Grade.objects.filter(student=student).select_related('subject').order_by('term', 'subject__name')
+    grades = family_grades(Grade.objects.filter(student=student, session__in=(current_session_name() or '', ''))
+                           .filter(assessment_type='term')).select_related('subject').order_by('term', 'subject__name')
     by_term = []
     for key, label in Grade.TERMS:
         term_grades = [g for g in grades if g.term == key]
@@ -1252,13 +1391,18 @@ def report_card(request, pk=None):
     student = student_for_request(request, pk)
     session = AcademicSession.current()
     term = request.GET.get('term') or current_term()
-    grades = this_year_grades().filter(student=student, term=term).select_related('subject').order_by('subject__name')
+    # A report card is an official document: only published results, whoever opens it.
+    grades = family_grades(this_year_grades().filter(student=student, term=term)).select_related('subject').order_by('subject__name')
+    from .models import Grade as G
     rows = []
     for g in grades:
         class_avg = this_year_grades().filter(subject=g.subject, term=term).aggregate(a=Avg('score'))['a']
+        parts = list(G.objects.filter(student=student, subject=g.subject, term=term, session=g.session,
+                                      component__isnull=False).select_related('component'))
+        g.parts = [(p.component.name, p.raw_score, p.out_of) for p in parts]
         rows.append((g, round(float(class_avg), 1)))
     average = round(sum(float(g.score) for g in grades) / len(grades), 1) if grades else None
-    position, class_size = class_position(student, term)
+    position, class_size = class_position(student, term, published_only=True)
     return render(request, 'report_card.html', {
         'student': student, 'rows': rows, 'average': average, 'term': term,
         'term_label': dict(Grade.TERMS).get(term, term), 'terms': Grade.TERMS,

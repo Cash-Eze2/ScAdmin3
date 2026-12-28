@@ -69,8 +69,10 @@
             {% if not obj.is_void %}<a href="{% url 'record_update' kind obj.pk %}" class="link small">Edit method</a>
             <a href="{% url 'payment_void' obj.pk %}" class="link-danger small">Void or correct</a>{% endif %}
           {% else %}
+          {% if cfg.delete_user and not obj.user.is_active %}<span class="badge muted">Turned off</span>{% endif %}
           <a href="{% url 'record_update' kind obj.pk %}" class="link small">Edit</a>
           {% if cfg.archive_not_delete %}{% if obj.status != 'archived' %}<a href="{% url 'record_delete' kind obj.pk %}" class="link-danger small">Archive</a>{% endif %}
+          {% elif cfg.delete_user %}<a href="{% url 'record_delete' kind obj.pk %}" class="{% if obj.user.is_active %}link-danger {% endif %}small">{% if obj.user.is_active %}Turn off{% else %}Turn on{% endif %}</a>
           {% else %}<a href="{% url 'record_delete' kind obj.pk %}" class="link-danger small">Delete</a>{% endif %}
           {% endif %}
         </td>

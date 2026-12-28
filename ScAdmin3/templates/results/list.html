@@ -1,0 +1,43 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Results{% endblock %}
+{% block page_title %}Results{% endblock %}
+{% block page_subtitle %}Results move from draft to submitted, approved and published. Students and parents only see published results.{% endblock %}
+{% block top_actions %}<a href="{% url 'term_report' %}" class="btn btn-light">{% icon 'clip' %} Term reports</a>{% endblock %}
+{% block content %}
+<div class="seg form-tabs" role="tablist">
+  <a class="seg-link {% if status == '' or status == 'all' %}on{% endif %}" href="?status=all">All</a>
+  {% for code, label in statuses %}<a class="seg-link {% if status == code %}on{% endif %}" href="?status={{ code }}">{{ label }}{% with n=counts|get_item:code %}{% if n %} <span class="badge {% if code == 'submitted' %}amber{% else %}muted{% endif %}">{{ n }}</span>{% endif %}{% endwith %}</a>{% endfor %}
+</div>
+<div class="card flush">
+  <form method="get" class="toolbar">
+    <input type="hidden" name="status" value="{{ status|default:'all' }}">
+    <select name="class" class="form-select" data-autosubmit aria-label="Class"><option value="">All classes</option>{% for c in classes %}<option value="{{ c.pk }}" {% if f.class == c.pk|stringformat:'s' %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+    <select name="term" class="form-select" data-autosubmit aria-label="Term"><option value="">All terms</option>{% for v, l in terms %}<option value="{{ v }}" {% if f.term == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+    <select name="session" class="form-select" data-autosubmit aria-label="Academic year"><option value="">All years</option>{% for y in sessions %}<option value="{{ y }}" {% if f.session == y %}selected{% endif %}>{{ y|default:"(no year)" }}</option>{% endfor %}</select>
+  </form>
+  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="publish_selected">
+  <div class="table-wrap"><table class="table stack-sm">
+    <thead><tr>{% if can_publish %}<th></th>{% endif %}<th>Subject</th><th>Class</th><th>Term</th><th>Teacher</th><th>Status</th><th>Submitted by</th><th></th></tr></thead>
+    <tbody>
+    {% for s in page %}
+      <tr>
+        {% if can_publish %}<td>{% if s.status == 'approved' %}<input type="checkbox" name="sheet" value="{{ s.pk }}" aria-label="Publish {{ s }}">{% endif %}</td>{% endif %}
+        <td><strong>{{ s.subject.name }}</strong></td>
+        <td data-label="Class">{{ s.subject.class_name }}</td>
+        <td data-label="Term">{{ s.get_term_display }} {{ s.session }}</td>
+        <td data-label="Teacher">{{ s.subject.teacher.user.display_name|default:"—" }}</td>
+        <td data-label="Status"><span class="badge {% if s.status == 'published' %}green{% elif s.status == 'submitted' %}amber{% elif s.status == 'approved' %}blue{% else %}muted{% endif %}">{{ s.get_status_display }}</span>{% if s.legacy %} <span class="small faint" title="Published before ScAdmin kept result approval">earlier</span>{% endif %}</td>
+        <td data-label="Submitted by">{{ s.submitted_by.display_name|default:"—" }}</td>
+        <td class="actions"><a class="link small" href="{% url 'result_sheet' s.pk %}">Open</a></td>
+      </tr>
+    {% empty %}<tr><td colspan="8" class="empty">{% icon 'check' %}No results here.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+  {% if can_publish and status == 'approved' and page.object_list %}<div class="sticky-bar" style="padding:16px 22px"><button class="btn btn-primary">Publish selected</button></div>{% endif %}
+  </form>
+  {% if page.has_other_pages %}<div class="pagination">
+    {% if page.has_previous %}<a class="btn btn-light btn-sm" href="?status={{ status }}&class={{ f.class }}&term={{ f.term }}&session={{ f.session }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}
+    {% if page.has_next %}<a class="btn btn-light btn-sm" href="?status={{ status }}&class={{ f.class }}&term={{ f.term }}&session={{ f.session }}&page={{ page.next_page_number }}">Next</a>{% endif %}</div>{% endif %}
+</div>
+{% endblock %}

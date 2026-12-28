@@ -138,11 +138,12 @@ def _filters(request):
 def _render_profile(request, student):
     user = request.user
     filters = _filters(request)
-    data = academics.history(student, filters)
+    family = user.role in ('student', 'parent')
+    data = academics.history(student, filters, published_only=family)
     perms = effective_permissions(user)
     is_staff = user.role in User.STAFF_ROLES
     ctx = {
-        'student': student, 'h': data, 'filters': filters, 'options': academics.filter_options(student),
+        'student': student, 'h': data, 'filters': filters, 'options': academics.filter_options(student, published_only=family),
         'is_staff': is_staff,
         'can_lifecycle': 'students.lifecycle' in perms and student.school_id == user.school_id,
         'actions': academics.available_actions(student) if 'students.lifecycle' in perms else [],

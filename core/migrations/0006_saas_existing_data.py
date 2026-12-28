@@ -39,38 +39,40 @@ def make_slug(name):
 
 
 def forwards(apps, schema_editor):
+    db = schema_editor.connection.alias if schema_editor else 'default'   # the database being migrated
     Plan = apps.get_model('core', 'Plan')
     School = apps.get_model('core', 'School')
     for p in PLANS:
-        Plan.objects.get_or_create(code=p['code'], defaults=p)
+        Plan.objects.using(db).get_or_create(code=p['code'], defaults=p)
 
     User = apps.get_model('core', 'User')
     Settings = apps.get_model('core', 'SchoolSettings')
     Student = apps.get_model('core', 'Student')
-    if not (User.objects.exists() or Settings.objects.exists() or Student.objects.exists()):
+    if not (User.objects.using(db).exists() or Settings.objects.using(db).exists() or Student.objects.using(db).exists()):
         return   # a fresh install: schools are created through sign-up
 
-    cfg = Settings.objects.order_by('pk').first()
+    cfg = Settings.objects.using(db).order_by('pk').first()
     name = cfg.school_name if cfg and cfg.school_name and cfg.school_name != 'ScAdmin School' else 'My School'
-    school = School.objects.create(
-        name=name, slug=make_slug(name), plan=Plan.objects.get(code='premium'), status='active',
+    school = School.objects.using(db).create(
+        name=name, slug=make_slug(name), plan=Plan.objects.using(db).get(code='premium'), status='active',
         status_changed_at=timezone.now(), levels=['creche', 'nursery', 'kg', 'primary', 'jhs'],
         notes='Created automatically from the data that was here before multi-school support.')
     for model_name in TENANT_MODELS:
-        apps.get_model('core', model_name).objects.filter(school__isnull=True).update(school=school)
+        apps.get_model('core', model_name).objects.using(db).filter(school__isnull=True).update(school=school)
     # Keep only one settings row for the school
-    Settings.objects.exclude(pk=cfg.pk if cfg else None).filter(school=school).delete()
+    Settings.objects.using(db).exclude(pk=cfg.pk if cfg else None).filter(school=school).delete()
 
 
 def backwards(apps, schema_editor):
-    if apps.get_model('core', 'School').objects.count() > 1:
+    db = schema_editor.connection.alias if schema_editor else 'default'   # the database being migrated
+    if apps.get_model('core', 'School').objects.using(db).count() > 1:
         raise RuntimeError(
             'More than one school exists, so undoing multi-school support would mix their records '
             'together. Restore the database backup you took before upgrading instead.')
     for model_name in TENANT_MODELS:
-        apps.get_model('core', model_name).objects.update(school=None)
-    apps.get_model('core', 'School').objects.all().delete()
-    apps.get_model('core', 'Plan').objects.all().delete()
+        apps.get_model('core', model_name).objects.using(db).update(school=None)
+    apps.get_model('core', 'School').objects.using(db).all().delete()
+    apps.get_model('core', 'Plan').objects.using(db).all().delete()
 
 
 class Migration(migrations.Migration):

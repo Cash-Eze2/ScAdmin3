@@ -27,9 +27,9 @@
     <table class="table mt">
       <thead><tr><th>Subject</th><th>Score</th><th>Grade</th><th>Class avg.</th><th>Remarks</th></tr></thead>
       <tbody>{% for g, avg in rows %}
-        <tr><td><strong>{{ g.subject.name }}</strong></td><td>{{ g.score|floatformat:1 }}</td>
+        <tr><td><strong>{{ g.subject.name }}</strong>{% if g.parts %}<div class="small muted">{% for name, raw, top in g.parts %}{{ name }} {{ raw|floatformat:"-2" }}/{{ top|floatformat:"-2" }}{% if not forloop.last %} · {% endif %}{% endfor %}</div>{% endif %}</td><td>{{ g.score|floatformat:1 }}</td>
           <td><span class="badge {{ g.grade_letter|grade_class }}">{{ g.grade_letter }}</span></td><td>{{ avg }}</td><td>{{ g.remarks|default:"—" }}</td></tr>
-      {% empty %}<tr><td colspan="5" class="empty">No grades for {{ term_label }} yet.</td></tr>{% endfor %}</tbody>
+      {% empty %}<tr><td colspan="5" class="empty">No published results for {{ term_label }} yet.</td></tr>{% endfor %}</tbody>
     </table>
     <div class="grid grid-2 mt" style="gap:40px">
       <div><div style="border-top:1px solid var(--line);padding-top:6px" class="small muted">Class teacher's signature</div></div>

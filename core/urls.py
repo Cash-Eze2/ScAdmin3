@@ -3,6 +3,7 @@ from django.contrib.auth import views as auth_views
 from . import views, auth_views as sign_in, platform_views as platform, school_views, attendance_views
 from . import academic_views as academic
 from . import finance_views as finance
+from . import result_views as resultpages
 
 urlpatterns = [
     # ── Sign in / out ──
@@ -26,6 +27,7 @@ urlpatterns = [
     path('platform/plans/new/',      platform.platform_plan_edit, name='platform_plan_new'),
     path('platform/plans/<int:pk>/', platform.platform_plan_edit, name='platform_plan_edit'),
     path('platform/audit/',          platform.platform_audit,     name='platform_audit'),
+    path('platform/backups/',        platform.platform_backups,   name='platform_backups'),
 
     # ── School admins: branding and plan ──
     path('settings/school/',         school_views.school_settings, name='school_settings'),
@@ -78,6 +80,14 @@ urlpatterns = [
     path('classes/<int:class_id>/register/', views.class_register, name='class_register'),
     path('subjects/<int:subject_id>/attendance/', views.mark_attendance,   name='mark_attendance'),
     path('subjects/<int:subject_id>/grades/',     views.enter_grades,      name='enter_grades'),
+    # ── Results: approval, grading set-up, term report ──
+    path('results/',                         resultpages.results_list,     name='results'),
+    path('results/<int:pk>/',                resultpages.result_sheet,     name='result_sheet'),
+    path('results/term-report/',             resultpages.term_report,      name='term_report'),
+    path('settings/grading/',                resultpages.grading_setup,    name='grading_setup'),
+    path('settings/grading/assessments/new/', resultpages.component_form,  name='component_new'),
+    path('settings/grading/assessments/<int:pk>/', resultpages.component_form, name='component_edit'),
+    path('settings/grading/assessments/<int:pk>/remove/', resultpages.component_delete, name='component_delete'),
     path('my-students/',                          views.my_students,       name='my_students'),
     path('timetable/',                            views.timetable_week,    name='timetable_week'),
     path('assignments/',                          views.assignments,       name='assignments'),

@@ -8,10 +8,11 @@ from django.db import migrations, models
 def set_levels_and_backfill(apps, schema_editor):
     """Guess each class's level from its name, then turn old per-subject records into daily
     register entries (one per student per day) so attendance history and percentages carry over."""
+    db = schema_editor.connection.alias if schema_editor else 'default'   # the database being migrated
     Class = apps.get_model('core', 'Class')
     Attendance = apps.get_model('core', 'Attendance')
     DailyAttendance = apps.get_model('core', 'DailyAttendance')
-    for c in Class.objects.all():
+    for c in Class.objects.using(db).all():
         n = (c.name or '').lower().replace('è', 'e')
         if 'jhs' in n or 'junior' in n:
             level = 'jhs'
@@ -23,16 +24,16 @@ def set_levels_and_backfill(apps, schema_editor):
             level = 'kg'
         else:
             level = 'primary'
-        Class.objects.filter(pk=c.pk).update(level=level)
+        Class.objects.using(db).filter(pk=c.pk).update(level=level)
 
     rank = {'present': 0, 'late': 1, 'excused': 2, 'absent': 3}
     best = {}
-    for a in Attendance.objects.select_related('subject').iterator():
+    for a in Attendance.objects.using(db).select_related('subject').iterator():
         key = (a.student_id, a.date)
         if key not in best or rank.get(a.status, 9) < rank.get(best[key][0], 9):
             best[key] = (a.status, a.subject.class_name_id)
-    existing = set(DailyAttendance.objects.values_list('student_id', 'date'))
-    DailyAttendance.objects.bulk_create([
+    existing = set(DailyAttendance.objects.using(db).values_list('student_id', 'date'))
+    DailyAttendance.objects.using(db).bulk_create([
         DailyAttendance(student_id=sid, date=day, status=status, class_name_id=class_id,
                         note='Carried over from lesson records')
         for (sid, day), (status, class_id) in best.items() if (sid, day) not in existing

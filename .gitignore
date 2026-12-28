@@ -10,3 +10,9 @@ media/
 # Ghana Card photos and selfies, never commit
 private_media/
 media/
+
+# Backups and restore practice databases, never commit
+scadmin-backups/
+backups/
+*.scbk
+restore-test.sqlite3

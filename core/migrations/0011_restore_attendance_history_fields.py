@@ -12,10 +12,11 @@ from django.db import migrations, models
 
 
 def backfill_recorded(apps, schema_editor):
+    db = schema_editor.connection.alias if schema_editor else 'default'   # the database being migrated
     for name in ('DailyAttendance', 'Attendance'):
         model = apps.get_model('core', name)
-        model._base_manager.filter(recorded_by__isnull=True).update(recorded_by=models.F('marked_by'))
-        model._base_manager.filter(recorded_at__isnull=True).update(recorded_at=models.F('marked_at'))
+        model._base_manager.using(db).filter(recorded_by__isnull=True).update(recorded_by=models.F('marked_by'))
+        model._base_manager.using(db).filter(recorded_at__isnull=True).update(recorded_at=models.F('marked_at'))
 
 
 class Migration(migrations.Migration):

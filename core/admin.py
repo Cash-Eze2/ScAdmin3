@@ -10,6 +10,17 @@ from .models import (
 
 # This admin only opens for the platform owner on the main address (see core/admin_site.py)
 # and shows every school's data, so most lists can be filtered by school.
+#
+# Student records are never deleted here. People, classes, subjects, enrolments, results and
+# fees are changed in the school's own app, where every change is checked and logged. Accounts
+# are turned off (Active unticked), not deleted. Bulk "Delete selected" is switched off everywhere.
+admin.site.disable_action('delete_selected')
+
+
+class NoDeleteAdmin(admin.ModelAdmin):
+    """Can be looked at and corrected, but never deleted from the platform admin."""
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Plan)
@@ -31,6 +42,11 @@ class SchoolAdmin(admin.ModelAdmin):
 # ── User ──────────────────────────────────────────────────
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
+    # Accounts are turned off (untick Active), never deleted: results, registers and receipts
+    # keep the name of the person who recorded them.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
     # Columns shown in the user list
     list_display  = ('username', 'school', 'email', 'first_name', 'last_name', 'role', 'is_active')
     list_filter   = ('school', 'role', 'is_active', 'is_staff')
@@ -58,14 +74,14 @@ class CustomUserAdmin(UserAdmin):
 
 # ── Teacher ───────────────────────────────────────────────
 @admin.register(Teacher)
-class TeacherAdmin(admin.ModelAdmin):
+class TeacherAdmin(NoDeleteAdmin):
     list_display  = ('user', 'employee_id', 'qualification', 'date_joined')
     search_fields = ('user__username', 'user__first_name', 'user__last_name', 'employee_id')
 
 
 # ── Student ───────────────────────────────────────────────
 @admin.register(Student)
-class StudentAdmin(admin.ModelAdmin):
+class StudentAdmin(NoDeleteAdmin):
     list_display  = ('user', 'admission_number', 'guardian_name', 'guardian_phone', 'date_admitted')
     search_fields = ('user__username', 'user__first_name', 'admission_number')
     list_filter   = ('date_admitted',)
@@ -73,7 +89,7 @@ class StudentAdmin(admin.ModelAdmin):
 
 # ── Class ─────────────────────────────────────────────────
 @admin.register(Class)
-class ClassAdmin(admin.ModelAdmin):
+class ClassAdmin(NoDeleteAdmin):
     list_display  = ('name', 'grade_level', 'class_teacher')
     search_fields = ('name',)
     list_filter   = ('grade_level',)
@@ -81,7 +97,7 @@ class ClassAdmin(admin.ModelAdmin):
 
 # ── Subject ───────────────────────────────────────────────
 @admin.register(Subject)
-class SubjectAdmin(admin.ModelAdmin):
+class SubjectAdmin(NoDeleteAdmin):
     list_display  = ('name', 'code', 'class_name', 'teacher')
     search_fields = ('name', 'code')
     list_filter   = ('class_name',)
@@ -89,7 +105,7 @@ class SubjectAdmin(admin.ModelAdmin):
 
 # ── Enrollment ────────────────────────────────────────────
 @admin.register(Enrollment)
-class EnrollmentAdmin(admin.ModelAdmin):
+class EnrollmentAdmin(NoDeleteAdmin):
     list_display  = ('student', 'class_name', 'session', 'date_enrolled')
     search_fields = ('student__user__username', 'session')
     list_filter   = ('session', 'class_name')
@@ -136,16 +152,17 @@ class AttendanceCorrectionAdmin(ReadOnlyAdmin):
 
 # ── Grade ─────────────────────────────────────────────────
 @admin.register(Grade)
-class GradeAdmin(admin.ModelAdmin):
-    list_display  = ('student', 'subject', 'term', 'score', 'grade_letter')
+class GradeAdmin(ReadOnlyAdmin):
+    """Read-only: marks are changed in the app, where each change keeps who, when and why."""
+    list_display  = ('student', 'subject', 'session', 'term', 'assessment_type', 'score', 'grade_letter')
     search_fields = ('student__user__username', 'subject__name')
-    list_filter   = ('term', 'grade_letter', 'subject')
-    list_editable = ('score',)
+    list_filter   = ('session', 'term', 'assessment_type', 'grade_letter')
 
 
 # ── Fee Structure ─────────────────────────────────────────
 @admin.register(FeeStructure)
-class FeeStructureAdmin(admin.ModelAdmin):
+class FeeStructureAdmin(ReadOnlyAdmin):
+    """Read-only: fee changes go through the proprietor's approval in the app."""
     list_display  = ('class_name', 'term', 'amount', 'description')
     search_fields = ('class_name__name', 'term')
     list_filter   = ('term', 'class_name')
@@ -187,7 +204,7 @@ class ApprovalRequestAdmin(admin.ModelAdmin):
 
 # ── Timetable ─────────────────────────────────────────────
 @admin.register(Timetable)
-class TimetableAdmin(admin.ModelAdmin):
+class TimetableAdmin(NoDeleteAdmin):
     list_display  = ('class_name', 'subject', 'day', 'start_time', 'end_time')
     search_fields = ('class_name__name', 'subject__name')
     list_filter   = ('day', 'class_name')
@@ -195,21 +212,21 @@ class TimetableAdmin(admin.ModelAdmin):
 
 # ── Academic Session ──────────────────────────────────────
 @admin.register(AcademicSession)
-class AcademicSessionAdmin(admin.ModelAdmin):
+class AcademicSessionAdmin(NoDeleteAdmin):
     list_display = ('name', 'current_term', 'is_current')
 
 
 
 # ── People ────────────────────────────────────────────────
 @admin.register(Parent)
-class ParentAdmin(admin.ModelAdmin):
+class ParentAdmin(NoDeleteAdmin):
     list_display  = ('user', 'relationship')
     search_fields = ('user__username', 'user__first_name', 'user__last_name')
     filter_horizontal = ('children',)
 
 
 @admin.register(Accountant)
-class AccountantAdmin(admin.ModelAdmin):
+class AccountantAdmin(NoDeleteAdmin):
     list_display  = ('user', 'employee_id')
     search_fields = ('user__username', 'user__first_name', 'employee_id')
 
@@ -242,7 +259,7 @@ class AuditLogAdmin(admin.ModelAdmin):
 
 
 @admin.register(IdentityVerification)
-class IdentityVerificationAdmin(admin.ModelAdmin):
+class IdentityVerificationAdmin(NoDeleteAdmin):
     # ID photos are private: review them in the main app (Identity checks), not here.
     list_display  = ('user', 'masked_number', 'status', 'provider', 'updated_at')
     list_filter   = ('status', 'provider')
@@ -259,13 +276,13 @@ class AnnouncementAdmin(admin.ModelAdmin):
 
 
 @admin.register(Assignment)
-class AssignmentAdmin(admin.ModelAdmin):
+class AssignmentAdmin(NoDeleteAdmin):
     list_display = ('title', 'subject', 'due_date', 'created_by')
     list_filter  = ('subject',)
 
 
 @admin.register(Submission)
-class SubmissionAdmin(admin.ModelAdmin):
+class SubmissionAdmin(ReadOnlyAdmin):
     list_display = ('assignment', 'student', 'submitted_at', 'score')
 
 

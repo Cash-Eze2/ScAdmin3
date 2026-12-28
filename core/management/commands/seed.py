@@ -160,6 +160,13 @@ class Command(BaseCommand):
                                           method=random.choice(['cash', 'momo', 'bank']),
                                           amount_paid=fee.amount if n % 2 else fee.amount / 2)
 
+        # Demo term 1 results are published so students and parents see them straight away.
+        # Real results start as drafts and go through approval (see core/results.py).
+        from core.models import ResultSheet
+        for s in subjects:
+            for year in set(Grade.objects.filter(subject=s, term='term1').values_list('session', flat=True)):
+                ResultSheet.objects.get_or_create(subject=s, session=year, term='term1',
+                                                  defaults={'status': ResultSheet.PUBLISHED, 'was_submitted': True})
         # Lower school: one register a day, no lesson attendance
         lower = []
         for k, (name, level, year, first, last) in enumerate([

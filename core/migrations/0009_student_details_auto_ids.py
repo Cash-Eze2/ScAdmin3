@@ -23,11 +23,12 @@ def _code(school):
 def give_ids(apps, schema_editor):
     """Every existing pupil gets a student ID, and staff without a staff ID get one.
     Existing admission numbers are kept as they are."""
+    db = schema_editor.connection.alias if schema_editor else 'default'   # the database being migrated
     School = apps.get_model('core', 'School')
     Student = apps.get_model('core', 'Student')
-    for school in School.objects.all():
-        used = set(Student.objects.filter(school=school).values_list('student_id', flat=True))
-        for st in Student.objects.filter(school=school, student_id=''):
+    for school in School.objects.using(db).all():
+        used = set(Student.objects.using(db).filter(school=school).values_list('student_id', flat=True))
+        for st in Student.objects.using(db).filter(school=school, student_id=''):
             sid = f'STU-{_rand(4)}-{_rand(4)}'
             while sid in used:
                 sid = f'STU-{_rand(4)}-{_rand(4)}'
@@ -36,16 +37,16 @@ def give_ids(apps, schema_editor):
             st.save(update_fields=['student_id'])
         year = timezone.localdate().year
         n = 0
-        for st in Student.objects.filter(school=school, admission_number='').order_by('pk'):
+        for st in Student.objects.using(db).filter(school=school, admission_number='').order_by('pk'):
             n += 1
-            while Student.objects.filter(school=school, admission_number=f'{_code(school)}/{year}/{n:04d}').exists():
+            while Student.objects.using(db).filter(school=school, admission_number=f'{_code(school)}/{year}/{n:04d}').exists():
                 n += 1
             st.admission_number = f'{_code(school)}/{year}/{n:04d}'
             st.save(update_fields=['admission_number'])
         for model, letter in (('Teacher', 'T'), ('Accountant', 'A')):
             M = apps.get_model('core', model)
-            used = set(M.objects.filter(school=school).values_list('employee_id', flat=True))
-            for person in M.objects.filter(school=school).filter(models.Q(employee_id__isnull=True) | models.Q(employee_id='')):
+            used = set(M.objects.using(db).filter(school=school).values_list('employee_id', flat=True))
+            for person in M.objects.using(db).filter(school=school).filter(models.Q(employee_id__isnull=True) | models.Q(employee_id='')):
                 eid = f'{_code(school)}-{letter}-{_rand(6)}'
                 while eid in used:
                     eid = f'{_code(school)}-{letter}-{_rand(6)}'

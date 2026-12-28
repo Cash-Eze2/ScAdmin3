@@ -37,35 +37,36 @@ def stream_from_name(level, grade, name):
 
 
 def forwards(apps, schema_editor):
+    db = schema_editor.connection.alias if schema_editor else 'default'   # the database being migrated
     Class = apps.get_model('core', 'Class')
     Grade = apps.get_model('core', 'Grade')
     Enrollment = apps.get_model('core', 'Enrollment')
 
-    for c in Class._base_manager.all().iterator():
+    for c in Class._base_manager.using(db).all().iterator():
         section = section_for(c.level, c.grade_level)
         stream = c.stream or stream_from_name(c.level, c.grade_level, c.name)
         if section != c.section or stream != c.stream:
-            Class._base_manager.filter(pk=c.pk).update(section=section, stream=stream)
+            Class._base_manager.using(db).filter(pk=c.pk).update(section=section, stream=stream)
 
-    subject_class = dict(apps.get_model('core', 'Subject')._base_manager.values_list('pk', 'class_name_id'))
-    for g in Grade._base_manager.filter(class_name__isnull=True).iterator():
+    subject_class = dict(apps.get_model('core', 'Subject')._base_manager.using(db).values_list('pk', 'class_name_id'))
+    for g in Grade._base_manager.using(db).filter(class_name__isnull=True).iterator():
         klass = subject_class.get(g.subject_id)
         if klass:
-            Grade._base_manager.filter(pk=g.pk).update(class_name_id=klass)
+            Grade._base_manager.using(db).filter(pk=g.pk).update(class_name_id=klass)
 
     # (student, class) -> the one session they were enrolled in, if only one
     sessions = {}
-    for student_id, class_id, session in Enrollment._base_manager.values_list('student_id', 'class_name_id', 'session'):
+    for student_id, class_id, session in Enrollment._base_manager.using(db).values_list('student_id', 'class_name_id', 'session'):
         sessions.setdefault((student_id, class_id), set()).add(session)
-    for g in Grade._base_manager.filter(session='').iterator():
+    for g in Grade._base_manager.using(db).filter(session='').iterator():
         found = sessions.get((g.student_id, subject_class.get(g.subject_id)), set())
         if len(found) == 1:
             session = next(iter(found))
             # Never create a clash with a grade that already has this year
-            clash = Grade._base_manager.filter(student_id=g.student_id, subject_id=g.subject_id, term=g.term,
+            clash = Grade._base_manager.using(db).filter(student_id=g.student_id, subject_id=g.subject_id, term=g.term,
                                                session=session, assessment_type=g.assessment_type).exists()
             if not clash:
-                Grade._base_manager.filter(pk=g.pk).update(session=session)
+                Grade._base_manager.using(db).filter(pk=g.pk).update(session=session)
 
 
 class Migration(migrations.Migration):

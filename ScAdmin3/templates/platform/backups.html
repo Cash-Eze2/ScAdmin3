@@ -1,0 +1,47 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Backups{% endblock %}
+{% block page_title %}Backups{% endblock %}
+{% block page_subtitle %}Encrypted backups and every restore. Taken and restored from the server, never from this page.{% endblock %}
+{% block content %}
+{% if problems %}<div class="card mb" style="border-left:4px solid var(--danger,#c0392b)">
+  <div class="card-title">{% icon 'alert' %} Needs attention</div>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul></div>
+{% else %}<div class="card mb"><div class="card-title">{% icon 'check' %} Backups look healthy</div></div>{% endif %}
+
+<div class="grid-3 mb">
+  <div class="card"><div class="muted small">Newest verified platform backup</div>
+    <strong>{% if latest %}{{ latest.started_at|timesince }} ago{% else %}None{% endif %}</strong>
+    <div class="faint small">Recovery point target: {{ rpo }} hours</div></div>
+  <div class="card"><div class="muted small">Off-site copies</div>
+    <strong>{% if offsite %}On{% else %}Off: backups are only on this server{% endif %}</strong></div>
+  <div class="card"><div class="muted small">Last practice restore in staging</div>
+    <strong>{% if last_drill %}{{ last_drill.started_at|date:"j M Y" }}{% if last_drill.finished_at %} · took {{ last_drill.started_at|timesince:last_drill.finished_at }}{% endif %}{% else %}Never{% endif %}</strong>
+    <div class="faint small">Recovery time target: {{ rto }} hours. Only a timed drill shows whether it is met.</div></div>
+</div>
+
+<div class="card flush mb">
+  <div class="toolbar"><span class="card-title">Backups</span></div>
+  <table class="table stack-sm"><thead><tr><th>Started</th><th>What</th><th>Tiers</th><th>Status</th><th>Check</th><th>Size</th></tr></thead>
+  <tbody>{% for b in backups %}<tr>
+    <td class="nowrap"><strong>{{ b.started_at|date:"j M Y, H:i" }}</strong>{% if b.pruned_at %} <span class="faint small">removed</span>{% endif %}</td>
+    <td data-label="What">{{ b.get_kind_display }}{% if b.school_slug %} · {{ b.school_slug }}{% endif %}<div class="faint small">#{{ b.pk }} {{ b.filename }}</div></td>
+    <td data-label="Tiers">{{ b.tiers }}</td>
+    <td data-label="Status">{{ b.get_status_display }}{% if b.error %}<div class="faint small">{{ b.error|truncatechars:120 }}</div>{% endif %}</td>
+    <td data-label="Check">{% if b.verify_ok %}Verified{% elif b.verify_ok is False %}<strong>Failed</strong> <span class="faint small">{{ b.verify_note|truncatechars:100 }}</span>{% else %}—{% endif %}</td>
+    <td data-label="Size" class="nowrap">{{ b.size_bytes|filesizeformat }}</td>
+  </tr>{% empty %}<tr><td colspan="6" class="empty">{% icon 'lock' %}No backups yet. See docs/backup-and-recovery.md.</td></tr>{% endfor %}</tbody></table>
+</div>
+
+<div class="card flush">
+  <div class="toolbar"><span class="card-title">Restores</span></div>
+  <table class="table stack-sm"><thead><tr><th>Started</th><th>What</th><th>Into</th><th>Authorised by</th><th>Result</th></tr></thead>
+  <tbody>{% for r in restores %}<tr>
+    <td class="nowrap"><strong>{{ r.started_at|date:"j M Y, H:i" }}</strong></td>
+    <td data-label="What">{{ r.get_mode_display }}{% if r.school_slug %} · {{ r.school_slug }}{% endif %}{% if r.dry_run %} <span class="faint small">(dry run)</span>{% endif %}<div class="faint small">{{ r.reason|truncatechars:120 }}</div></td>
+    <td data-label="Into">{{ r.target }}{% if r.is_production %} <strong>(live)</strong>{% endif %}</td>
+    <td data-label="Authorised by">{{ r.authorized_by }}{% if r.run_by and r.run_by != r.authorized_by %}<div class="faint small">run by {{ r.run_by }}</div>{% endif %}</td>
+    <td data-label="Result">{{ r.get_status_display }}<div class="faint small">{{ r.log|truncatechars:160 }}</div></td>
+  </tr>{% empty %}<tr><td colspan="5" class="empty">{% icon 'clock' %}No restores yet.</td></tr>{% endfor %}</tbody></table>
+</div>
+{% endblock %}

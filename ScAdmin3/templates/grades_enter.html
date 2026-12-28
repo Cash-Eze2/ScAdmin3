@@ -5,32 +5,68 @@
 {% block page_subtitle %}{{ subject.class_name }}{% if class_avg is not None %} · class average {{ class_avg }}%{% endif %}{% endblock %}
 {% block content %}
 {% for e in errors %}<div class="alert error">{{ e }}</div>{% endfor %}
+<div class="card">
+  <div class="toolbar" style="padding:0">
+    <span class="badge {% if sheet.status == 'published' %}success{% elif sheet.status == 'draft' %}muted{% else %}info{% endif %}">{{ sheet.get_status_display }}</span>
+    {% if sheet.status == 'draft' %}<span class="small muted">Students and parents can't see these results until they're approved and published.</span>
+    {% elif sheet.status == 'published' %}<span class="small muted">Students and parents can see these results. Marks are locked.</span>
+    {% else %}<span class="small muted">Marks are locked while the results are being checked.</span>{% endif %}
+    {% if sheet.pk %}<a class="link small" href="{% url 'result_sheet' sheet.pk %}">History and approval</a>{% endif %}
+  </div>
+  {% if weights_problem %}<div class="alert warning" style="margin-top:12px">{% icon 'alert' %} {{ weights_problem }}</div>{% endif %}
+</div>
 <div class="card flush">
   <form method="get" class="toolbar">
     <select name="term" class="form-select" data-autosubmit aria-label="Term" style="max-width:200px">
       {% for value, label in terms %}<option value="{{ value }}" {% if value == term %}selected{% endif %}>{{ label }}</option>{% endfor %}
     </select>
-    <span class="small muted">Scores out of 100. Leave a box empty to skip a student. Letters are worked out for you.</span>
+    <span class="small muted">{% if weighted %}Enter each mark out of the number shown. The term result is worked out from the weights{% if weight_total %} ({{ weight_total|floatformat:"-2" }}% in total){% endif %}.{% else %}Scores out of 100. Letters are worked out for you.{% endif %} Leave a box empty to skip it.</span>
   </form>
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="term" value="{{ term }}">
+    <div class="table-wrap">
     <table class="table stack-sm">
-      <thead><tr><th>Student</th><th>Score</th><th>Grade</th><th>Remarks</th></tr></thead>
+      <thead><tr><th>Student</th>
+        {% if weighted %}{% for c in comps %}<th title="{{ c.get_kind_display }}">{{ c.name }}<div class="small muted">/{{ c.out_of|floatformat:"-2" }} · {% if c.counts_to_term %}{{ c.weight|floatformat:"-2" }}%{% else %}not counted{% endif %}</div></th>{% endfor %}<th>Term result</th>
+        {% else %}<th>Score</th>{% endif %}
+        <th>Grade</th><th>Remarks</th></tr></thead>
       <tbody>
-        {% for student, grade in rows %}
+        {% for row in rows %}
         <tr>
-          <td><div class="person"><span class="avatar sm">{{ student.user.initials }}</span>{{ student.user.display_name }}</div></td>
-          <td data-label="Score"><input type="number" step="0.5" min="0" max="100" name="score_{{ student.pk }}" value="{{ grade.score|default_if_none:'' }}" class="form-control" style="max-width:110px" inputmode="decimal"></td>
-          <td data-label="Grade">{% if grade %}<span class="badge {{ grade.grade_letter|grade_class }}">{{ grade.grade_letter }}</span>{% else %}<span class="faint">—</span>{% endif %}</td>
-          <td data-label="Remarks"><input type="text" name="remarks_{{ student.pk }}" value="{{ grade.remarks|default:'' }}" class="form-control" placeholder="Optional"></td>
+          <td><div class="person"><span class="avatar sm">{{ row.student.user.initials }}</span>{{ row.student.user.display_name }}</div></td>
+          {% if weighted %}
+            {% for c, g in row.cells %}<td data-label="{{ c.name }}"><input type="number" step="0.25" min="0" max="{{ c.out_of }}" name="mark_{{ row.student.pk }}_{{ c.pk }}" value="{{ g.raw_score|default_if_none:''|floatformat:'-2' }}" class="form-control" style="max-width:90px" inputmode="decimal" {% if sheet.is_locked %}disabled{% endif %}></td>{% endfor %}
+            <td data-label="Term result">{% if row.term %}{{ row.term.score|floatformat:"-2" }}%{% else %}<span class="faint">—</span>{% endif %}</td>
+          {% else %}
+          <td data-label="Score"><input type="number" step="0.5" min="0" max="100" name="score_{{ row.student.pk }}" value="{{ row.term.score|default_if_none:'' }}" class="form-control" style="max-width:110px" inputmode="decimal" {% if sheet.is_locked %}disabled{% endif %}></td>
+          {% endif %}
+          <td data-label="Grade">{% if row.term %}<span class="badge {{ row.term.grade_letter|grade_class }}">{{ row.term.grade_letter }}</span>{% else %}<span class="faint">—</span>{% endif %}</td>
+          <td data-label="Remarks"><input type="text" name="remarks_{{ row.student.pk }}" value="{{ row.term.remarks|default:'' }}" class="form-control" placeholder="Optional" {% if sheet.is_locked %}disabled{% endif %}></td>
         </tr>
         {% empty %}
-        <tr><td colspan="4" class="empty">{% icon 'users' %}No students are enrolled in {{ subject.class_name }} for the current session.</td></tr>
+        <tr><td colspan="{{ comps|length|add:4 }}" class="empty">{% icon 'users' %}No students are enrolled in {{ subject.class_name }} for the current session.</td></tr>
         {% endfor %}
       </tbody>
     </table>
-    {% if rows %}<div class="sticky-bar" style="padding:22px"><button type="submit" class="btn btn-primary">Save grades</button></div>{% endif %}
+    </div>
+    {% if rows and not sheet.is_locked %}
+    <div class="sticky-bar" style="padding:22px">
+      {% if sheet.was_submitted %}<label class="form-label" for="reason">Reason for changing marks <span class="muted small">(required: these results were submitted before)</span></label>
+      <input id="reason" name="reason" value="{{ reason }}" class="form-control" style="margin-bottom:12px">{% endif %}
+      <button type="submit" name="action" value="save" class="btn btn-ghost">Save draft</button>
+      <button type="submit" name="action" value="submit" class="btn btn-primary">Save and submit for approval</button>
+    </div>
+    {% endif %}
   </form>
 </div>
+{% if changes %}
+<div class="card">
+  <h3>Recent mark changes</h3>
+  <table class="table small">
+    <thead><tr><th>When</th><th>Student</th><th>Mark</th><th>Change</th><th>By</th><th>Reason</th></tr></thead>
+    <tbody>{% for ch in changes %}<tr><td>{{ ch.changed_at|date:"j M Y H:i" }}</td><td>{{ ch.grade.student.user.display_name }}</td><td>{{ ch.grade.get_assessment_type_display }}</td><td>{{ ch.old_score|floatformat:"-2" }}% → {{ ch.new_score|floatformat:"-2" }}%</td><td>{{ ch.changed_by.display_name|default:"—" }}</td><td>{{ ch.reason|default:"—" }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endif %}
 {% endblock %}

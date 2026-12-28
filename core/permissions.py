@@ -37,6 +37,9 @@ PERMISSIONS = (
     ('promotion.manage',       'Prepare promotion lists',                            'Academics'),
     ('promotion.approve',      'Approve promotion lists',                            'Academics'),
     ('reports.academic',       'See academic and attendance reports',                'Academics'),
+    ('grading.manage',         'Set up grading scales and assessment weights',       'Academics'),
+    ('results.approve',        'Approve or return submitted results',                'Academics'),
+    ('results.publish',        'Publish approved results to students and parents',   'Academics'),
 
     ('students.view_all',      'See every student\'s academic history',              'Student records'),
     ('students.view_section',  'See academic history for assigned sections',         'Student records'),
@@ -90,9 +93,11 @@ PRESETS = {
     'head': frozenset({
         'dashboard.school', 'reports.academic', 'students.view_all', 'records.view_archived',
         'records.export', 'promotion.manage', 'promotion.approve', 'students.comment', 'students.awards',
+        'grading.manage', 'results.approve', 'results.publish',
     }),
     # Academic coordinator / Head of department: their sections only.
-    'coordinator': frozenset({'dashboard.school', 'reports.academic', 'students.view_section', 'students.comment'}),
+    'coordinator': frozenset({'dashboard.school', 'reports.academic', 'students.view_section', 'students.comment',
+                              'results.approve'}),
     'teacher': frozenset({'students.view_assigned', 'students.comment'}),
     'accountant': frozenset({'fees.manage', 'fees.view', 'reports.financial', 'waivers.request',
                              'expenses.request', 'salary.manage'}),

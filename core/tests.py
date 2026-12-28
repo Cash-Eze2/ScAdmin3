@@ -359,8 +359,12 @@ class GradeTests(SchoolTestCase):
         self.assertEqual(Grade.objects.get().grade_letter, 'A')
 
     def test_report_card_opens(self):
-        Grade.objects.create(student=self.student, subject=self.subject, term='term1', score=70)
+        from .models import ResultSheet
+        g = Grade.objects.create(student=self.student, subject=self.subject, term='term1', score=70)
         self.login('parent')
+        # Families only see published results.
+        self.assertNotContains(self.client.get(reverse('report_card')), 'Maths</strong>')
+        ResultSheet.objects.create(subject=self.subject, session=g.session, term='term1', status='published')
         self.assertContains(self.client.get(reverse('report_card')), 'Maths')
 
 

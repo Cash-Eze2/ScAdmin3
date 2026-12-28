@@ -1,0 +1,57 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Results · {{ subject.name }}{% endblock %}
+{% block page_title %}{{ subject.name }} · {{ klass }}{% endblock %}
+{% block page_subtitle %}{{ sheet.get_term_display }} {{ sheet.session }}{% endblock %}
+{% block top_actions %}
+  {% if can.enter %}<a href="{% url 'enter_grades' subject.pk %}?term={{ sheet.term }}" class="btn btn-light">{% icon 'chart' %} Marks</a>{% endif %}
+  <a href="?export=csv" class="btn btn-light">Export CSV</a>
+{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="toolbar" style="padding:0">
+    <span class="badge {% if sheet.status == 'published' %}green{% elif sheet.status == 'submitted' %}amber{% elif sheet.status == 'approved' %}blue{% else %}muted{% endif %}">{{ sheet.get_status_display }}</span>
+    {% if sheet.status == 'published' %}<span class="small muted">Students and parents can see these results.</span>{% else %}<span class="small muted">Students and parents can't see these results yet.</span>{% endif %}
+    {% if sheet.legacy %}<span class="small faint">Recorded before ScAdmin kept result approval, so these were already visible to families.</span>{% endif %}
+  </div>
+  {% if weights_problem %}<div class="alert warning" style="margin-top:12px">{% icon 'alert' %} {{ weights_problem }}</div>{% endif %}
+  <form method="post" style="margin-top:14px">{% csrf_token %}
+    <label class="form-label" for="note">Note <span class="small muted">(needed to send back or reopen)</span></label>
+    <input id="note" name="note" class="form-control" style="margin-bottom:12px">
+    <div class="form-actions">
+      {% if sheet.status == 'draft' and can.enter %}<button name="action" value="submit" class="btn btn-primary">Submit for approval</button>{% endif %}
+      {% if sheet.status == 'submitted' and can.approve %}<button name="action" value="approve" class="btn btn-primary">Approve</button>
+        <button name="action" value="return" class="btn btn-ghost">Send back to teacher</button>{% endif %}
+      {% if sheet.status == 'approved' and can.publish %}<button name="action" value="publish" class="btn btn-primary">Publish to students and parents</button>{% endif %}
+      {% if sheet.status == 'approved' and can.approve or sheet.status == 'approved' and can.publish or sheet.status == 'published' and can.publish %}<button name="action" value="reopen" class="btn btn-ghost danger-text">Reopen for changes</button>{% endif %}
+    </div>
+  </form>
+</div>
+
+<div class="grid-3">
+  <div class="card stat"><div class="stat-label">Class average</div><div class="stat-value">{{ stats.avg|floatformat:1|default:"—" }}{% if stats.avg is not None %}%{% endif %}</div></div>
+  <div class="card stat"><div class="stat-label">Highest · lowest</div><div class="stat-value">{{ stats.hi|floatformat:"-2"|default:"—" }} · {{ stats.lo|floatformat:"-2"|default:"—" }}</div></div>
+  <div class="card stat"><div class="stat-label">Pupils with a result</div><div class="stat-value">{{ stats.n }}</div></div>
+</div>
+{% if distribution %}<div class="card"><h3>Grades</h3><p>{% for d in distribution %}<span class="badge {{ d.grade_letter|grade_class }}">{{ d.grade_letter }}</span> {{ d.n }}&nbsp;&nbsp; {% endfor %}</p>
+{% if comp_stats %}<p class="small muted">{% for c, a in comp_stats %}{{ c.name }}: average {{ a.avg|floatformat:1|default:"—" }}% ({{ a.n }} marked){% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}</div>{% endif %}
+
+<div class="card flush"><div class="table-wrap"><table class="table stack-sm">
+  <thead><tr><th>#</th><th>Student</th>{% for c in comps %}<th>{{ c.name }}<div class="small muted">/{{ c.out_of|floatformat:"-2" }}</div></th>{% endfor %}<th>Term</th><th>Grade</th><th>Remarks</th></tr></thead>
+  <tbody>{% for g, cells in rows %}<tr><td>{{ forloop.counter }}</td><td>{{ g.student.user.display_name }}</td>
+    {% for cell in cells %}<td>{% if cell %}{{ cell.raw_score|floatformat:"-2" }}{% else %}<span class="faint">—</span>{% endif %}</td>{% endfor %}
+    <td>{{ g.score|floatformat:"-2" }}%</td><td><span class="badge {{ g.grade_letter|grade_class }}">{{ g.grade_letter }}</span></td><td>{{ g.remarks }}</td></tr>
+  {% empty %}<tr><td colspan="{{ comps|length|add:5 }}" class="empty">No term results yet.</td></tr>{% endfor %}</tbody>
+</table></div></div>
+
+<div class="card"><h3>History</h3>
+  <table class="table small"><thead><tr><th>When</th><th>Change</th><th>By</th><th>Note</th></tr></thead><tbody>
+  {% for e in events %}<tr><td>{{ e.at|date:"j M Y H:i" }}</td><td>{{ e.get_from_status_display }} → {{ e.get_to_status_display }}</td><td>{{ e.by.display_name|default:"—" }}</td><td>{{ e.note|default:"—" }}</td></tr>
+  {% empty %}<tr><td colspan="4" class="muted">No status changes yet.</td></tr>{% endfor %}</tbody></table>
+  {% if sheet.scheme.components %}<p class="small muted">Weights when approved: {% for c in sheet.scheme.components %}{{ c.name }} {% if c.counts %}{{ c.weight }}%{% else %}(not counted){% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+</div>
+{% if changes %}<div class="card"><h3>Mark changes</h3>
+  <table class="table small"><thead><tr><th>When</th><th>Student</th><th>Mark</th><th>Change</th><th>By</th><th>Reason</th></tr></thead><tbody>
+  {% for ch in changes %}<tr><td>{{ ch.changed_at|date:"j M Y H:i" }}</td><td>{{ ch.grade.student.user.display_name }}</td><td>{{ ch.grade.get_assessment_type_display }}</td><td>{{ ch.old_score|floatformat:"-2" }}% → {{ ch.new_score|floatformat:"-2" }}% ({{ ch.old_letter }} → {{ ch.new_letter }})</td><td>{{ ch.changed_by.display_name|default:"—" }}</td><td>{{ ch.reason|default:"—" }}</td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+{% endblock %}

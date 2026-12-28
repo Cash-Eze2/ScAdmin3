@@ -1,5 +1,6 @@
 import re
 import uuid
+from decimal import Decimal
 from django.db import models
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
@@ -463,7 +464,7 @@ class Student(TenantModel):
     LEFT = (TRANSFERRED, WITHDRAWN, GRADUATED)               # has left; records are kept
     BLOOD_GROUPS = [(g, g) for g in ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')]
 
-    user             = models.OneToOneField(User, on_delete=models.CASCADE)
+    user             = models.OneToOneField(User, on_delete=models.PROTECT)
     # Both are made automatically when the pupil is admitted (see core/ids.py).
     student_id       = models.CharField('Student ID', max_length=20, blank=True, editable=False)
     admission_number = models.CharField(max_length=20, blank=True)
@@ -672,7 +673,7 @@ class Class(TenantModel):
 class Subject(TenantModel):
     name       = models.CharField(max_length=100)
     code       = models.CharField(max_length=10)
-    class_name = models.ForeignKey(Class, on_delete=models.CASCADE, related_name='subjects')
+    class_name = models.ForeignKey(Class, on_delete=models.PROTECT, related_name='subjects')
     teacher    = models.ForeignKey(Teacher, on_delete=models.SET_NULL, null=True, blank=True)
 
     class Meta:
@@ -701,8 +702,8 @@ class Enrollment(TenantModel):
     )
     LEFT = (TRANSFERRED, WITHDRAWN)          # left during the year: off the class list
 
-    student       = models.ForeignKey(Student, on_delete=models.CASCADE)
-    class_name    = models.ForeignKey(Class, on_delete=models.CASCADE)
+    student       = models.ForeignKey(Student, on_delete=models.PROTECT)
+    class_name    = models.ForeignKey(Class, on_delete=models.PROTECT)
     session       = models.CharField(max_length=20)        # e.g. "2026/2027"
     date_enrolled = models.DateField(auto_now_add=True)
     status        = models.CharField(max_length=12, choices=STATUSES, default=ACTIVE, db_index=True)
@@ -737,8 +738,8 @@ ATTENDANCE_STATUS = (
 class DailyAttendance(TenantModel):
     """The morning class register, taken once a day for every class (Creche to JHS 3)."""
     STATUS     = ATTENDANCE_STATUS
-    student    = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='daily_attendance')
-    class_name = models.ForeignKey(Class, on_delete=models.CASCADE, related_name='daily_attendance')
+    student    = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='daily_attendance')
+    class_name = models.ForeignKey(Class, on_delete=models.PROTECT, related_name='daily_attendance')
     date       = models.DateField()
     status     = models.CharField(max_length=10, choices=STATUS, default='present')
     note       = models.CharField(max_length=120, blank=True)
@@ -764,8 +765,8 @@ class DailyAttendance(TenantModel):
 class Attendance(TenantModel):
     """Lesson attendance for one subject (JHS 1–3 only), taken by that subject's teacher."""
     STATUS    = ATTENDANCE_STATUS
-    student   = models.ForeignKey(Student, on_delete=models.CASCADE)
-    subject   = models.ForeignKey(Subject, on_delete=models.CASCADE)
+    student   = models.ForeignKey(Student, on_delete=models.PROTECT)
+    subject   = models.ForeignKey(Subject, on_delete=models.PROTECT)
     date      = models.DateField()
     status    = models.CharField(max_length=10, choices=STATUS, default='present')
     note      = models.CharField(max_length=120, blank=True)
@@ -791,8 +792,8 @@ class AttendanceChange(TenantModel):
     when and why. Rows are only ever added, never edited, so history can't be quietly rewritten."""
     KINDS = (('register', 'Morning register'), ('lesson', 'Lesson'))
     kind       = models.CharField(max_length=10, choices=KINDS)
-    daily      = models.ForeignKey(DailyAttendance, on_delete=models.CASCADE, null=True, blank=True, related_name='changes')
-    lesson     = models.ForeignKey(Attendance, on_delete=models.CASCADE, null=True, blank=True, related_name='changes')
+    daily      = models.ForeignKey(DailyAttendance, on_delete=models.PROTECT, null=True, blank=True, related_name='changes')
+    lesson     = models.ForeignKey(Attendance, on_delete=models.PROTECT, null=True, blank=True, related_name='changes')
     old_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
     new_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
     old_note   = models.CharField(max_length=120, blank=True)
@@ -817,8 +818,8 @@ class AttendanceCorrection(TenantModel):
     PENDING, APPROVED, DECLINED = 'pending', 'approved', 'declined'
     STATES = ((PENDING, 'Waiting'), (APPROVED, 'Approved'), (DECLINED, 'Declined'))
     kind             = models.CharField(max_length=10, choices=AttendanceChange.KINDS)
-    daily            = models.ForeignKey(DailyAttendance, on_delete=models.CASCADE, null=True, blank=True, related_name='corrections')
-    lesson           = models.ForeignKey(Attendance, on_delete=models.CASCADE, null=True, blank=True, related_name='corrections')
+    daily            = models.ForeignKey(DailyAttendance, on_delete=models.PROTECT, null=True, blank=True, related_name='corrections')
+    lesson           = models.ForeignKey(Attendance, on_delete=models.PROTECT, null=True, blank=True, related_name='corrections')
     requested_status = models.CharField(max_length=10, choices=ATTENDANCE_STATUS)
     reason           = models.CharField(max_length=200)
     requested_by     = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='attendance_requests')
@@ -852,13 +853,18 @@ class Grade(TenantModel):
     ASSESSMENT_TYPES = (
         ('term',        'Term result'),
         ('class_score', 'Class score (continuous assessment)'),
+        ('exercise',    'Class exercise'),
+        ('homework',    'Homework / assignment'),
+        ('quiz',        'Quiz'),
+        ('test',        'Class test'),
+        ('project',     'Project / practical'),
         ('mid_term',    'Mid-term test'),
         ('exam',        'End-of-term examination'),
         ('mock',        'Mock examination'),
     )
     EXAM_TYPES = ('exam', 'mock')
-    student      = models.ForeignKey(Student, on_delete=models.CASCADE)
-    subject      = models.ForeignKey(Subject, on_delete=models.CASCADE)
+    student      = models.ForeignKey(Student, on_delete=models.PROTECT)
+    subject      = models.ForeignKey(Subject, on_delete=models.PROTECT)
     term         = models.CharField(max_length=10, choices=TERMS)
     score        = models.DecimalField(
         max_digits=5, decimal_places=2,
@@ -874,9 +880,19 @@ class Grade(TenantModel):
     assessment_type = models.CharField(max_length=12, choices=ASSESSMENT_TYPES, default='term')
     recorded_by     = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     updated_at      = models.DateTimeField(auto_now=True, null=True)
+    # A mark for one assessment the school set up (see AssessmentComponent): the raw mark and what
+    # it was out of are kept, and `score` is the percentage. Empty for results entered as a
+    # single score. component_key is '' or the component's id, so a pupil has one mark per component.
+    component     = models.ForeignKey('core.AssessmentComponent', on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name='marks')
+    component_key = models.CharField(max_length=12, blank=True, default='', editable=False)
+    raw_score     = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    out_of        = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
 
     class Meta:
-        unique_together = ('student', 'subject', 'term', 'session', 'assessment_type')
+        unique_together = ('student', 'subject', 'term', 'session', 'assessment_type', 'component_key')
+        constraints = [models.CheckConstraint(
+            condition=models.Q(score__gte=0) & models.Q(score__lte=100), name='grade_score_0_to_100')]
 
     def save(self, *args, **kwargs):
         if self.subject_id and not self.class_name_id:
@@ -888,13 +904,12 @@ class Grade(TenantModel):
             else:
                 current = AcademicSession.current()
                 self.session = current.name if current else ''
-        score = float(self.score)
-        if score >= 90:   self.grade_letter = 'A+'
-        elif score >= 80: self.grade_letter = 'A'
-        elif score >= 70: self.grade_letter = 'B'
-        elif score >= 60: self.grade_letter = 'C'
-        elif score >= 50: self.grade_letter = 'D'
-        else:             self.grade_letter = 'F'
+        self.component_key = str(self.component_id) if self.component_id else ''
+        self._fill_school()
+        # The letter comes from the school's grading scale for this class's section, or the
+        # built-in A+ to F scale when the school hasn't set one (see GradingScale).
+        klass = self.class_name if self.class_name_id else (self.subject.class_name if self.subject_id else None)
+        self.grade_letter = GradingScale.letter_for(self.score, self.school_id, klass.section if klass else '')
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -903,10 +918,13 @@ class Grade(TenantModel):
 
 # ── Fee Structure ─────────────────────────────────────────
 class FeeStructure(TenantModel):
-    class_name  = models.ForeignKey(Class, on_delete=models.CASCADE)
+    class_name  = models.ForeignKey(Class, on_delete=models.PROTECT)
     term        = models.CharField(max_length=10, choices=Grade.TERMS)
     amount      = models.DecimalField(max_digits=10, decimal_places=2)
     description = models.TextField(blank=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gte=0), name='fee_amount_not_negative')]
 
     def __str__(self):
         return f"{self.class_name} · {self.get_term_display()} · {self.amount:,.2f}"
@@ -929,7 +947,7 @@ class FeePayment(TenantModel):
         ('bank',   'Bank transfer'),
         ('cheque', 'Cheque'),
     )
-    student        = models.ForeignKey(Student, on_delete=models.CASCADE)
+    student        = models.ForeignKey(Student, on_delete=models.PROTECT)
     fee_structure  = models.ForeignKey(FeeStructure, on_delete=models.PROTECT)
     amount_paid    = models.DecimalField(max_digits=10, decimal_places=2)
     method         = models.CharField(max_length=10, choices=METHODS, default='cash')
@@ -949,6 +967,10 @@ class FeePayment(TenantModel):
                                        related_name='corrections', help_text='The voided receipt this one replaces')
 
     objects = models.Manager.from_queryset(FeePaymentQuerySet)()
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(amount_paid__gte=0),
+                                              name='payment_amount_not_negative')]
 
     @property
     def is_void(self):
@@ -1059,6 +1081,8 @@ class AcademicTerm(TenantModel):
     class Meta:
         ordering = ['-session__name', 'term']
         unique_together = ('session', 'term')
+        constraints = [models.CheckConstraint(condition=models.Q(end_date__gte=models.F('start_date')),
+                                              name='term_ends_after_it_starts')]
 
     def clean(self):
         if self.start_date and self.end_date and self.end_date < self.start_date:
@@ -1272,7 +1296,7 @@ class Announcement(TenantModel):
 
 
 class Assignment(TenantModel):
-    subject      = models.ForeignKey(Subject, on_delete=models.CASCADE, related_name='assignments')
+    subject      = models.ForeignKey(Subject, on_delete=models.PROTECT, related_name='assignments')
     title        = models.CharField(max_length=140)
     instructions = models.TextField(blank=True)
     due_date     = models.DateField()
@@ -1293,8 +1317,8 @@ class Assignment(TenantModel):
 
 
 class Submission(TenantModel):
-    assignment   = models.ForeignKey(Assignment, on_delete=models.CASCADE, related_name='submissions')
-    student      = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='submissions')
+    assignment   = models.ForeignKey(Assignment, on_delete=models.PROTECT, related_name='submissions')
+    student      = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='submissions')
     text         = models.TextField(blank=True)
     file         = models.FileField(upload_to=submission_path, blank=True)
     submitted_at = models.DateTimeField(auto_now=True)
@@ -1376,7 +1400,7 @@ class PermissionGrant(TenantModel):
 # ══════════════════════════════════════════════════════════
 class StudentStatusChange(TenantModel):
     """One change to a pupil's status. Rows are only added, never edited."""
-    student        = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='status_changes')
+    student        = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='status_changes')
     old_status     = models.CharField(max_length=12, choices=Student.STATUSES)
     new_status     = models.CharField(max_length=12, choices=Student.STATUSES)
     effective_date = models.DateField()
@@ -1433,8 +1457,8 @@ class PromotionDecision(TenantModel):
         (LEAVE,    'Not continuing (withdrawn)'),
     )
     batch          = models.ForeignKey(PromotionBatch, on_delete=models.CASCADE, related_name='decisions')
-    student        = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='promotion_decisions')
-    enrollment     = models.ForeignKey(Enrollment, on_delete=models.CASCADE, related_name='+')
+    student        = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='promotion_decisions')
+    enrollment     = models.ForeignKey(Enrollment, on_delete=models.PROTECT, related_name='+')
     recommendation = models.CharField(max_length=10, choices=DECISIONS, blank=True)
     recommendation_reason = models.CharField(max_length=200, blank=True)
     average        = models.DecimalField(max_digits=5, decimal_places=1, blank=True, null=True)
@@ -1453,7 +1477,7 @@ class PromotionDecision(TenantModel):
 
 class StudentTermReport(TenantModel):
     """Comments for one pupil for one term, and their class position where the school records it."""
-    student      = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='term_reports')
+    student      = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='term_reports')
     session      = models.CharField('Academic year', max_length=20)
     term         = models.CharField(max_length=10, choices=Grade.TERMS)
     class_name   = models.ForeignKey(Class, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
@@ -1477,7 +1501,7 @@ class StudentTermReport(TenantModel):
 class StudentAward(TenantModel):
     CATEGORIES = (('academic', 'Academic'), ('sports', 'Sports'), ('arts', 'Arts & culture'),
                   ('leadership', 'Leadership'), ('conduct', 'Conduct'), ('other', 'Other'))
-    student     = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='awards')
+    student     = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='awards')
     title       = models.CharField(max_length=120)
     category    = models.CharField(max_length=12, choices=CATEGORIES, default='academic')
     awarded_on  = models.DateField()
@@ -1594,7 +1618,7 @@ class FeeWaiver(TenantModel):
     PENDING, APPROVED, REJECTED, REVOKED = 'pending', 'approved', 'rejected', 'revoked'
     STATES = ((PENDING, 'Waiting for approval'), (APPROVED, 'Approved'), (REJECTED, 'Rejected'),
               (REVOKED, 'Ended'))
-    student       = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='fee_waivers')
+    student       = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='fee_waivers')
     session       = models.CharField('Academic year', max_length=20)
     fee_structure = models.ForeignKey(FeeStructure, on_delete=models.PROTECT, null=True, blank=True,
                                       related_name='waivers', help_text='Leave empty for every term this year')
@@ -1692,3 +1716,239 @@ class SalaryScale(TenantModel):
 
     def __str__(self):
         return f"{self.name} · {self.monthly_amount:,.2f}/month"
+
+
+# ── Grading set-up, result approval and mark history ──────
+BUILT_IN_BANDS = ((90, 'A+', 'Excellent'), (80, 'A', 'Very good'), (70, 'B', 'Good'),
+                  (60, 'C', 'Credit'), (50, 'D', 'Pass'), (0, 'F', 'Fail'))
+
+
+class GradingScale(TenantModel):
+    """Turns a percentage into a grade letter. A school can keep one scale for every class or
+    give a section its own (e.g. JHS on a 1-9 scale). With no scale at all, the built-in
+    A+ to F scale is used, so nothing changes for a school until it sets one up."""
+    name       = models.CharField(max_length=60)
+    section    = models.CharField(max_length=20, choices=CLASS_SECTIONS, blank=True,
+                                  help_text='Leave empty to use it for every section without its own scale.')
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        ordering = ['section', 'name']
+        constraints = [models.UniqueConstraint(fields=['school', 'section'], name='one_grading_scale_per_section')]
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def for_section(cls, school_id, section=''):
+        scales = {s.section: s for s in cls._base_manager.filter(school_id=school_id, section__in=(section or '', ''))}
+        return scales.get(section or '') or scales.get('')
+
+    @classmethod
+    def bands_for(cls, school_id, section=''):
+        """[(min_score, letter, remark), ...] from the highest band down."""
+        scale = cls.for_section(school_id, section) if school_id else None
+        if scale:
+            bands = [(float(b.min_score), b.letter, b.remark) for b in scale.bands.all()]
+            if bands:
+                return bands
+        return [(float(m), l, r) for m, l, r in BUILT_IN_BANDS]
+
+    @classmethod
+    def letter_for(cls, score, school_id, section=''):
+        score = float(score)
+        for minimum, letter, _ in cls.bands_for(school_id, section):
+            if score >= minimum:
+                return letter
+        return ''
+
+
+class GradeBand(TenantModel):
+    scale     = models.ForeignKey(GradingScale, on_delete=models.CASCADE, related_name='bands')
+    min_score = models.DecimalField(max_digits=5, decimal_places=2,
+                                    validators=[MinValueValidator(0), MaxValueValidator(100)])
+    letter    = models.CharField(max_length=4)
+    remark    = models.CharField(max_length=40, blank=True)
+
+    class Meta:
+        ordering = ['-min_score']
+        unique_together = (('scale', 'min_score'), ('scale', 'letter'))
+        constraints = [models.CheckConstraint(condition=models.Q(min_score__gte=0) & models.Q(min_score__lte=100),
+                                              name='band_min_0_to_100')]
+
+    def __str__(self):
+        return f"{self.letter} from {self.min_score:g}"
+
+
+class AssessmentComponent(TenantModel):
+    """One part of a term's result, e.g. "Class exercises" worth 15% marked out of 20, or the
+    end-of-term exam worth 70%. The weights of the parts that count must total 100% before
+    results can be published. Mock exams usually don't count towards the term result."""
+    KINDS = tuple(k for k in Grade.ASSESSMENT_TYPES if k[0] != 'term')
+    name           = models.CharField(max_length=60)
+    kind           = models.CharField(max_length=12, choices=KINDS)
+    section        = models.CharField(max_length=20, choices=CLASS_SECTIONS, blank=True,
+                                      help_text='Leave empty to use it in every section.')
+    weight         = models.DecimalField('Weight (%)', max_digits=5, decimal_places=2, default=0,
+                                         validators=[MinValueValidator(0), MaxValueValidator(100)])
+    out_of         = models.DecimalField('Marked out of', max_digits=6, decimal_places=2, default=100,
+                                         validators=[MinValueValidator(Decimal('0.5'))])
+    counts_to_term = models.BooleanField('Counts towards the term result', default=True)
+    is_active      = models.BooleanField(default=True)
+    order          = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['section', 'order', 'pk']
+        constraints = [
+            models.UniqueConstraint(fields=['school', 'section', 'name'], name='unique_component_name'),
+            models.CheckConstraint(condition=models.Q(weight__gte=0) & models.Q(weight__lte=100), name='component_weight_0_to_100'),
+            models.CheckConstraint(condition=models.Q(out_of__gt=0), name='component_out_of_positive'),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.weight:g}%)" if self.counts_to_term else f"{self.name} (not counted)"
+
+
+class ResultSheet(TenantModel):
+    """The results for one subject, term and academic year, and how far they've got:
+    draft (teacher entering) -> submitted -> approved -> published. Students and parents only
+    ever see published results. Marks can only change while the sheet is a draft."""
+    DRAFT, SUBMITTED, APPROVED, PUBLISHED = 'draft', 'submitted', 'approved', 'published'
+    STATUSES = ((DRAFT, 'Draft'), (SUBMITTED, 'Submitted for approval'), (APPROVED, 'Approved'), (PUBLISHED, 'Published'))
+    subject      = models.ForeignKey(Subject, on_delete=models.PROTECT, related_name='result_sheets')
+    session      = models.CharField('Academic year', max_length=20, blank=True)
+    term         = models.CharField(max_length=10, choices=Grade.TERMS)
+    status       = models.CharField(max_length=10, choices=STATUSES, default=DRAFT, db_index=True)
+    was_submitted = models.BooleanField(default=False, help_text='Changes after a first submission need a reason.')
+    submitted_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    approved_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    approved_at  = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    published_at = models.DateTimeField(null=True, blank=True)
+    # The weights and scale used when the sheet was approved, kept for the record.
+    scheme       = models.JSONField(default=dict, blank=True)
+    legacy       = models.BooleanField(default=False, help_text='Published before ScAdmin kept result approval.')
+
+    class Meta:
+        ordering = ['-session', 'term', 'subject__name']
+        unique_together = ('subject', 'session', 'term')
+
+    def __str__(self):
+        return f"{self.subject} · {self.get_term_display()} {self.session}"
+
+    @property
+    def is_locked(self):
+        return self.status != self.DRAFT
+
+
+class ResultSheetEvent(TenantModel):
+    """Every move of a result sheet between statuses: who, when, and the note they left."""
+    sheet       = models.ForeignKey(ResultSheet, on_delete=models.PROTECT, related_name='events')
+    from_status = models.CharField(max_length=10, choices=ResultSheet.STATUSES)
+    to_status   = models.CharField(max_length=10, choices=ResultSheet.STATUSES)
+    note        = models.TextField(blank=True)
+    by          = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    at          = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-at', '-pk']
+
+
+class GradeChange(TenantModel):
+    """A mark that changed after it was first saved: the old and new values, who, when and why.
+    Nobody can edit or delete these."""
+    grade       = models.ForeignKey(Grade, on_delete=models.PROTECT, related_name='changes')
+    old_score   = models.DecimalField(max_digits=6, decimal_places=2, null=True)
+    new_score   = models.DecimalField(max_digits=6, decimal_places=2, null=True)
+    old_letter  = models.CharField(max_length=4, blank=True)
+    new_letter  = models.CharField(max_length=4, blank=True)
+    reason      = models.TextField(blank=True)
+    changed_by  = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    changed_at  = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-changed_at', '-pk']
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValueError('Mark changes are a permanent record and cannot be edited.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError('Mark changes are a permanent record and cannot be deleted.')
+
+
+# ── Backups and restores (platform owner only, never visible to schools) ──
+class BackupRun(models.Model):
+    """One backup: what it covered, where the encrypted file went, and whether it checked out.
+    The file itself never sits under MEDIA_ROOT or anywhere the web server serves."""
+    FULL, SCHOOL = 'full', 'school'
+    KINDS = ((FULL, 'Whole platform'), (SCHOOL, 'One school'))
+    RUNNING, OK, LOCAL_ONLY, FAILED = 'running', 'ok', 'local_only', 'failed'
+    STATUSES = ((RUNNING, 'Running'), (OK, 'Completed'), (LOCAL_ONLY, 'Completed, not copied off-site'),
+                (FAILED, 'Failed'))
+    kind          = models.CharField(max_length=10, choices=KINDS, default=FULL)
+    school        = models.ForeignKey('core.School', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    school_slug   = models.CharField(max_length=63, blank=True)
+    tiers         = models.CharField(max_length=60, blank=True, help_text='daily, weekly, monthly, hourly, manual or pre-migrate')
+    status        = models.CharField(max_length=12, choices=STATUSES, default=RUNNING, db_index=True)
+    started_at    = models.DateTimeField(default=timezone.now, db_index=True)
+    finished_at   = models.DateTimeField(null=True, blank=True)
+    filename      = models.CharField(max_length=200, blank=True)
+    local_path    = models.CharField(max_length=500, blank=True)
+    offsite_key   = models.CharField(max_length=500, blank=True)
+    size_bytes    = models.BigIntegerField(default=0)
+    sha256        = models.CharField('Encrypted file SHA-256', max_length=64, blank=True)
+    content_sha256 = models.CharField('Archive SHA-256 before encryption', max_length=64, blank=True)
+    manifest      = models.JSONField(default=dict, blank=True)
+    verified_at   = models.DateTimeField(null=True, blank=True)
+    verify_ok     = models.BooleanField(null=True)
+    verify_note   = models.TextField(blank=True)
+    error         = models.TextField(blank=True)
+    note          = models.CharField(max_length=200, blank=True)
+    created_by    = models.CharField(max_length=150, blank=True, help_text='Person or "scheduler"')
+    pruned_at     = models.DateTimeField(null=True, blank=True, help_text='When retention removed the files')
+
+    class Meta:
+        ordering = ['-started_at']
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.school_slug or ''} {self.started_at:%Y-%m-%d %H:%M}".replace('  ', ' ')
+
+    @property
+    def succeeded(self):
+        return self.status in (self.OK, self.LOCAL_ONLY)
+
+
+class RestoreRun(models.Model):
+    """Every restoration, including practice restores into staging: who authorised it, why,
+    where it went and what happened. Rows are never edited after they finish or deleted."""
+    PLATFORM, SCHOOL_ALL, SCHOOL_MISSING, RECORDS = 'platform', 'school', 'missing', 'records'
+    MODES = ((PLATFORM, 'Whole platform into an empty database'), (SCHOOL_ALL, 'One school into a database without it'),
+             (SCHOOL_MISSING, "One school's missing records"), (RECORDS, 'Named records of one school'))
+    backup        = models.ForeignKey(BackupRun, on_delete=models.PROTECT, null=True, blank=True, related_name='restores')
+    backup_file   = models.CharField(max_length=500)
+    mode          = models.CharField(max_length=10, choices=MODES)
+    school_slug   = models.CharField(max_length=63, blank=True)
+    target        = models.CharField('Target database', max_length=100)
+    is_production = models.BooleanField(default=False)
+    dry_run       = models.BooleanField(default=True)
+    authorized_by = models.CharField(max_length=150)
+    reason        = models.TextField()
+    run_by        = models.CharField(max_length=150, blank=True)
+    status        = models.CharField(max_length=10, default='running',
+                                     choices=(('running', 'Running'), ('ok', 'Completed'), ('refused', 'Refused'),
+                                              ('failed', 'Failed')))
+    started_at    = models.DateTimeField(default=timezone.now)
+    finished_at   = models.DateTimeField(null=True, blank=True)
+    summary       = models.JSONField(default=dict, blank=True)
+    log           = models.TextField(blank=True)
+    pre_restore_backup = models.ForeignKey(BackupRun, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+
+    class Meta:
+        ordering = ['-started_at']
+
+    def __str__(self):
+        return f"{self.get_mode_display()} · {self.school_slug or 'all schools'} → {self.target}"

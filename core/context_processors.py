@@ -15,6 +15,7 @@ def _nav(user):
                 ('Schools', r('platform_home'), 'grid', ['platform_home', 'platform_school']),
                 ('Plans', r('platform_plans'), 'card', ['platform_plans', 'platform_plan_edit', 'platform_plan_new']),
                 ('Audit log', r('platform_audit'), 'shield', ['platform_audit']),
+                ('Backups', r('platform_backups'), 'lock', ['platform_backups']),
             ]),
         ]
     if user.role == 'admin':
@@ -34,6 +35,8 @@ def _nav(user):
                 ('Promotion', r('promotion_list'), 'chart', ['promotion_list', 'promotion_detail', 'promotion_new']),
                 ('Attendance', r('attendance_home'), 'check', ['attendance_home', 'class_register', 'mark_attendance']),
                 ('Grades', r('subjects_overview'), 'chart', ['subjects_overview', 'enter_grades']),
+                ('Results', r('results'), 'check', ['results', 'result_sheet']),
+                ('Term reports', r('term_report'), 'clip', ['term_report']),
                 ('Timetable', r('timetable_week'), 'calendar', ['timetable', 'timetable_week']),
             ]),
             ('Operations', [
@@ -54,6 +57,7 @@ def _nav(user):
                 ('Audit trail', r('audit_trail'), 'shield', ['audit_trail']),
                 ('Academic years', r('record_list', args=['sessions']), 'calendar', ['sessions']),
                 ('Term dates', r('record_list', args=['terms']), 'calendar', ['terms']),
+                ('Grading set-up', r('grading_setup'), 'chart', ['grading_setup', 'component_new', 'component_edit']),
                 ('Leadership', r('record_list', args=['leaders']), 'users', ['leaders']),
                 ('Staff permissions', r('staff_permissions'), 'lock', ['staff_permissions', 'user_permissions']),
             ]),
@@ -64,7 +68,9 @@ def _nav(user):
         extra = []
         if user.can('dashboard.school'):
             extra = [('Leadership', [('School overview', r('leadership_dashboard'), 'chart', ['leadership_dashboard']),
-                                     ('Promotion', r('promotion_list'), 'chart', ['promotion_list', 'promotion_detail'])])]
+                                     ('Promotion', r('promotion_list'), 'chart', ['promotion_list', 'promotion_detail'])]
+                      + ([('Results', r('results'), 'check', ['results', 'result_sheet'])]
+                         if user.can('results.approve') or user.can('results.publish') else []))]
         return extra + [
             ('Today', [('Dashboard', r('teacher_dashboard'), 'home', ['teacher_dashboard'])]),
             ('Teaching', [
@@ -140,6 +146,12 @@ def _leader_nav(user):
         academics.append(('Students', r('student_directory'), 'users', ['student_directory', 'student_profile']))
     if can('promotion.manage') or can('promotion.approve'):
         academics.append(('Promotion', r('promotion_list'), 'chart', ['promotion_list', 'promotion_detail', 'promotion_new']))
+    if can('results.approve') or can('results.publish'):
+        academics.append(('Results', r('results'), 'check', ['results', 'result_sheet']))
+    if can('reports.academic') or can('results.approve') or can('results.publish'):
+        academics.append(('Term reports', r('term_report'), 'clip', ['term_report']))
+    if can('grading.manage'):
+        academics.append(('Grading set-up', r('grading_setup'), 'chart', ['grading_setup', 'component_new', 'component_edit']))
     if academics:
         groups.append(('Academics', academics))
     money = []

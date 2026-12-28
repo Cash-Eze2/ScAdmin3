@@ -1,0 +1,46 @@
+{% extends "page_base.html" %}
+{% load scadmin %}
+{% block title %}Grading set-up{% endblock %}
+{% block page_title %}Grading set-up{% endblock %}
+{% block page_subtitle %}How marks add up to a term result, and which letter each score gets. Each section can have its own, or use the school-wide set-up.{% endblock %}
+{% block top_actions %}<a href="{% url 'component_new' %}" class="btn btn-primary">{% icon 'plus' %} Assessment</a>{% endblock %}
+{% block content %}
+<div class="alert info">{% icon 'alert' %} Changes apply to marks saved from now on. Approved and published results keep the weights and letters they had; reopen them to recalculate.</div>
+{% for row in rows %}
+<div class="card">
+  <div class="card-head"><span class="card-title">{{ row.label }}</span>
+    {% if row.comps %}<span class="badge {% if row.problem %}red{% else %}green{% endif %}">Weights total {{ row.total|floatformat:"-2" }}%</span>{% elif row.code %}<span class="small muted">Uses the school-wide set-up</span>{% endif %}
+  </div>
+  {% if row.problem %}<div class="alert warning">{{ row.problem }}</div>{% endif %}
+  {% if row.comps %}
+  <table class="table small"><thead><tr><th>Assessment</th><th>Type</th><th>Out of</th><th>Weight</th><th></th></tr></thead><tbody>
+    {% for c in row.comps %}<tr {% if not c.is_active %}class="faint"{% endif %}><td>{{ c.name }}{% if not c.is_active %} (off){% endif %}</td><td>{{ c.get_kind_display }}</td><td>{{ c.out_of|floatformat:"-2" }}</td><td>{% if c.counts_to_term %}{{ c.weight|floatformat:"-2" }}%{% else %}not counted{% endif %}</td>
+      <td class="actions"><a class="link small" href="{% url 'component_edit' c.pk %}">Edit</a>
+        {% if c.is_active %}<form method="post" action="{% url 'component_delete' c.pk %}" style="display:inline">{% csrf_token %}<button class="link-danger small" style="background:none;border:0">Remove</button></form>{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}
+  <p class="small muted">{% if row.code %}No assessments of its own.{% else %}No assessments yet: teachers enter one term score out of 100.{% endif %} Start from:</p>
+  {% endif %}
+  <form method="post" class="toolbar" style="padding:0">{% csrf_token %}<input type="hidden" name="action" value="weights_preset"><input type="hidden" name="section" value="{{ row.code }}">
+    <select name="preset" class="form-select" aria-label="Starting point">{% for key, p in weight_presets.items %}<option value="{{ key }}">{{ p.0 }}</option>{% endfor %}</select>
+    <button class="btn btn-light btn-sm">{% if row.comps %}Replace with this{% else %}Use this{% endif %}</button>
+    <a class="link small" href="{% url 'component_new' %}?section={{ row.code }}">Add one by one</a>
+  </form>
+  <h4 style="margin-top:18px">Grading scale {% if row.scale %}· {{ row.scale.name }}{% elif row.code %}<span class="small muted">(uses the school-wide scale)</span>{% else %}<span class="small muted">(built-in A+ to F)</span>{% endif %}</h4>
+  <p class="small">{% for m, l, r in row.bands %}<span class="badge {{ l|grade_class }}">{{ l }}</span> {{ m|floatformat:"-2" }}+{% if r %} {{ r }}{% endif %}&nbsp;&nbsp; {% endfor %}</p>
+  <details><summary class="link small">Change this scale</summary>
+    <form method="post" style="margin-top:10px">{% csrf_token %}<input type="hidden" name="action" value="scale"><input type="hidden" name="section" value="{{ row.code }}">
+      <div class="toolbar" style="padding:0">
+        <select name="preset" class="form-select" aria-label="Preset"><option value="">Write my own below</option>{% for key, p in scale_presets.items %}<option value="{{ key }}">{{ p.0 }}</option>{% endfor %}</select>
+        <input name="name" class="form-control" placeholder="Scale name" value="{{ row.scale.name|default:'' }}">
+      </div>
+      <label class="form-label small">One band per line: lowest score, letter, remark</label>
+      <textarea name="bands" rows="6" class="form-control" placeholder="80, A, Excellent&#10;0, F, Fail">{% for m, l, r in row.bands %}{{ m|floatformat:"-2" }}, {{ l }}{% if r %}, {{ r }}{% endif %}
+{% endfor %}</textarea>
+      <div class="form-actions"><button class="btn btn-primary btn-sm">Save scale</button>
+        {% if row.scale %}<button name="action" value="scale_remove" class="btn btn-ghost btn-sm">Remove this scale</button>{% endif %}</div>
+    </form>
+  </details>
+</div>
+{% endfor %}
+{% endblock %}
